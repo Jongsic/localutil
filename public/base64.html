@@ -133,9 +133,11 @@
                                     <div class="bf-out-head">
                                         <label for="bf-output" id="bf-output-label">Base64</label>
                                         <button class="btn btn-small copy-btn" id="bf-copy" data-clipboard-target="#bf-output">Copy</button>
+                                        <button class="btn btn-small" id="bf-copy-cmd">Copy as shell command</button>
                                         <button class="btn btn-small" id="bf-download">Download</button>
                                     </div>
                                     <textarea id="bf-output" readonly></textarea>
+                                    <div id="bf-cmd-hint" class="field-hint">Copy as shell command gives a base64 -d command that recreates the file when pasted into a terminal.</div>
                                     <div id="bf-output-hint" class="field-hint hidden">Binary data — download it to use it.</div>
                                 </div>
                             </div>
@@ -247,6 +249,7 @@
             const bfError = bf('bf-error');
             const bfOutput = bf('bf-output');
             let download = null;   // { bytes, name, mime }
+            let shellCmd = null;   // paste-ready command that recreates the encoded file
             let busy = 0;          // newest job wins when files are dropped in quick succession
 
             function fmtBytes(n) {
@@ -263,6 +266,17 @@
                 bf('bf-error-detail').textContent = detail || '';
                 bf('bf-error-detail').classList.toggle('hidden', !detail);
                 download = null;
+                shellCmd = null;
+            }
+
+            // A here-document that writes the file back out when pasted into a shell:
+            //     base64 -d > 'name' <<'EOF' … EOF
+            // The name is single-quoted so nothing in it is expanded. Lines are wrapped at 76
+            // columns, a multiple of 4, so no line can be the 3-letter terminator.
+            function shellCommand(name, b64) {
+                const quoted = "'" + name.replace(/'/g, "'\\''") + "'";
+                const body = b64 ? b64.match(/.{1,76}/g).join('\n') + '\n' : '';
+                return 'base64 -d > ' + quoted + " <<'EOF'\n" + body + 'EOF';
             }
 
             async function sha256Hex(bytes) {
@@ -402,6 +416,9 @@
                 bf('bf-copy').classList.toggle('hidden', o.output == null);
                 bf('bf-output-hint').classList.toggle('hidden', o.output != null);
                 download = o.download;
+                shellCmd = o.shellCmd || null;
+                bf('bf-copy-cmd').classList.toggle('hidden', !shellCmd);
+                bf('bf-cmd-hint').classList.toggle('hidden', !shellCmd);
             }
 
             async function encodeFile(file) {
@@ -416,7 +433,7 @@
                 if (job !== busy) return;
                 showResult({
                     name: file.name, origSize: bytes.length, b64Size: b64.length, type: null, sha256: sha,
-                    outputLabel: 'Base64', output: b64,
+                    outputLabel: 'Base64', output: b64, shellCmd: shellCommand(file.name, b64),
                     download: { bytes: new TextEncoder().encode(b64), name: file.name + '.b64', mime: 'text/plain' },
                 });
             }
@@ -441,6 +458,13 @@
                     download: { bytes, name: decodedName(file.name, kind.ext), mime: kind.mime },
                 });
             }
+
+            bf('bf-copy-cmd').addEventListener('click', () => {
+                if (!shellCmd) return;
+                navigator.clipboard.writeText(shellCmd)
+                    .then(() => showToast('Copied to clipboard'))
+                    .catch(() => showToast('Copy failed', true));
+            });
 
             bf('bf-download').addEventListener('click', () => {
                 if (!download) return;

@@ -2476,6 +2476,8 @@ window.LOCALUTIL_I18N = Object.assign(window.LOCALUTIL_I18N || {}, {
         "Drop a text file of Base64, or click to choose": "Base64가 담긴 텍스트 파일을 드롭하거나 클릭해 선택하세요",
         "Drop a file to encode it, or a Base64 text file to decode it — up to 1 MB of original data, with its SHA-256. Nothing leaves your browser.": "파일을 드롭하면 인코딩하고, Base64 텍스트 파일을 드롭하면 디코딩합니다. 원본 기준 최대 1 MB이며 원본의 SHA-256도 함께 표시합니다. 데이터는 브라우저 밖으로 나가지 않습니다.",
         "Binary data — download it to use it.": "바이너리 데이터입니다. 다운로드해서 사용하세요.",
+        "Copy as shell command": "shell 명령으로 복사",
+        "Copy as shell command gives a base64 -d command that recreates the file when pasted into a terminal.": "shell 명령으로 복사하면 터미널에 붙여넣어 파일을 그대로 다시 만드는 base64 -d 명령이 복사됩니다.",
         "SHA-256 of the original data": "원본 데이터의 SHA-256",
         "Unavailable — SHA-256 needs https or localhost": "사용할 수 없음 — SHA-256은 https 또는 localhost에서만 계산됩니다",
         "File is larger than 1 MB.": "파일이 1 MB보다 큽니다.",

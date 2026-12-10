@@ -1,6 +1,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { startEnv } from './helpers.mjs';
 
 let env;
@@ -65,6 +69,43 @@ test('an empty file encodes to empty Base64', async () => {
     await encode('empty', Buffer.alloc(0));
     assert.equal(await env.page.inputValue('#bf-output'), '');
     assert.equal(await env.page.inputValue('#bf-sha256'), sha256(Buffer.alloc(0)));
+});
+
+async function copiedCommand() {
+    await env.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await env.page.click('#bf-copy-cmd');
+    await env.page.waitForSelector('#toast.show');
+    return env.page.evaluate(() => navigator.clipboard.readText());
+}
+
+test('the shell command recreates the file when run, whatever the name holds', async () => {
+    const buf = binary(5000);
+    const name = "it's $HOME `id` \"q\".bin";
+    await encode(name, buf);
+    const cmd = await copiedCommand();
+    const lines = cmd.split('\n');
+    assert.equal(lines[0], `base64 -d > 'it'\\''s $HOME \`id\` "q".bin' <<'EOF'`);
+    assert.equal(lines.at(-1), 'EOF');
+    assert.ok(lines.slice(1, -1).every(l => l.length <= 76));
+    assert.equal(lines.slice(1, -1).join(''), buf.toString('base64'));
+
+    const dir = mkdtempSync(join(tmpdir(), 'localutil-b64-'));
+    try {
+        execFileSync('bash', ['-c', cmd + '\n'], { cwd: dir });
+        assert.deepEqual(readdirSync(dir), [name]);
+        assert.deepEqual(readFileSync(join(dir, name)), buf);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('the shell command is offered for encoded files only', async () => {
+    await encode('empty', Buffer.alloc(0));
+    assert.equal(await copiedCommand(), "base64 -d > 'empty' <<'EOF'\nEOF");
+
+    await decode('notes.txt.b64', Buffer.from('hello').toString('base64'));
+    assert.equal(await visible('#bf-copy-cmd'), false);
+    assert.equal(await visible('#bf-cmd-hint'), false);
 });
 
 // ---------------------------------------------------------------- decode
