@@ -136,6 +136,67 @@ test('Share copies the options URL and never the password', async () => {
     assert.notEqual(a.pw, b.pw);
 });
 
+const historyItems = () => env.page.evaluate(() =>
+    [...document.querySelectorAll('#pw-history .pw-text')].map(e => e.textContent));
+const shown = () => env.page.evaluate(() => document.getElementById('pw-display').textContent);
+const setLength = len => env.page.evaluate(n => {
+    const el = document.getElementById('pw-length');
+    el.value = n;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+}, len);
+
+test('a password made by an option change is kept once the options settle', async () => {
+    await open();
+    const first = await shown();
+    await setLength(30);
+    const passing = await shown();
+    await setLength(31);
+    const settled = await shown();
+    assert.deepEqual(await historyItems(), [first], 'nothing is recorded mid-change');
+
+    await env.page.waitForFunction(() => document.querySelectorAll('#pw-history li').length === 2);
+    assert.deepEqual(await historyItems(), [settled, first]);
+    assert.ok(!(await historyItems()).includes(passing));
+});
+
+test('Copy records the shown password right away, once', async () => {
+    await open();
+    const first = await shown();
+    await setLength(24);
+    const pw = await shown();
+    await env.page.click('#btn-copy');
+    assert.deepEqual(await historyItems(), [pw, first]);
+    assert.equal(await env.page.evaluate(() => navigator.clipboard.readText()), pw);
+
+    await env.page.click('#btn-copy');
+    await new Promise(r => setTimeout(r, 1800));
+    assert.deepEqual(await historyItems(), [pw, first], 'neither a second copy nor the settle timer duplicates it');
+});
+
+test('copying a selected password records it', async () => {
+    await open();
+    const first = await shown();
+    await setLength(26);
+    const pw = await shown();
+    await env.page.evaluate(() => {
+        const range = document.createRange();
+        range.selectNodeContents(document.getElementById('pw-display'));
+        const sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true }));
+    });
+    assert.deepEqual(await historyItems(), [pw, first]);
+});
+
+test('Clear leaves the history empty even with a change still settling', async () => {
+    await open();
+    await setLength(28);
+    await env.page.click('#btn-clear-history');
+    await new Promise(r => setTimeout(r, 1800));
+    assert.deepEqual(await historyItems(), []);
+});
+
 test('malformed params degrade instead of breaking', async () => {
     await open('?mode=nope&len=9999&upper=abc&symbols=5&syms=');
     const s = await snap();
