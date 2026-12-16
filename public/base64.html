@@ -137,7 +137,7 @@
                                         <button class="btn btn-small" id="bf-download">Download</button>
                                     </div>
                                     <textarea id="bf-output" readonly></textarea>
-                                    <div id="bf-cmd-hint" class="field-hint">Copy as shell command gives a base64 -d command that recreates the file when pasted into a terminal.</div>
+                                    <div id="bf-cmd-hint" class="field-hint">Copy as shell command gives a command that recreates the file when pasted into a terminal. The file is gzip-compressed first, so there is less to paste.</div>
                                     <div id="bf-output-hint" class="field-hint hidden">Binary data — download it to use it.</div>
                                 </div>
                             </div>
@@ -269,14 +269,21 @@
                 shellCmd = null;
             }
 
+            async function gzip(bytes) {
+                const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+                return new Uint8Array(await new Response(stream).arrayBuffer());
+            }
+
             // A here-document that writes the file back out when pasted into a shell:
-            //     base64 -d > 'name' <<'EOF' … EOF
-            // The name is single-quoted so nothing in it is expanded. Lines are wrapped at 76
-            // columns, a multiple of 4, so no line can be the 3-letter terminator.
-            function shellCommand(name, b64) {
+            //     base64 -d <<'EOF' | gunzip > 'name' … EOF
+            // The file travels gzip-compressed, so there is less to paste and gunzip's checksum
+            // catches a paste that was cut short or mangled. The name is single-quoted so
+            // nothing in it is expanded. Lines are wrapped at 76 columns, a multiple of 4, so
+            // no line can be the 3-letter terminator.
+            async function shellCommand(name, bytes) {
                 const quoted = "'" + name.replace(/'/g, "'\\''") + "'";
-                const body = b64 ? b64.match(/.{1,76}/g).join('\n') + '\n' : '';
-                return 'base64 -d > ' + quoted + " <<'EOF'\n" + body + 'EOF';
+                const body = bytesToBase64(await gzip(bytes)).match(/.{1,76}/g).join('\n') + '\n';
+                return "base64 -d <<'EOF' | gunzip > " + quoted + '\n' + body + 'EOF';
             }
 
             async function sha256Hex(bytes) {
@@ -430,10 +437,11 @@
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 const b64 = bytesToBase64(bytes);
                 const sha = await sha256Hex(bytes);
+                const cmd = await shellCommand(file.name, bytes);
                 if (job !== busy) return;
                 showResult({
                     name: file.name, origSize: bytes.length, b64Size: b64.length, type: null, sha256: sha,
-                    outputLabel: 'Base64', output: b64, shellCmd: shellCommand(file.name, b64),
+                    outputLabel: 'Base64', output: b64, shellCmd: cmd,
                     download: { bytes: new TextEncoder().encode(b64), name: file.name + '.b64', mime: 'text/plain' },
                 });
             }

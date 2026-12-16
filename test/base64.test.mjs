@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -78,30 +79,42 @@ async function copiedCommand() {
     return env.page.evaluate(() => navigator.clipboard.readText());
 }
 
+// Runs a copied command in an empty directory and returns the one file it leaves there.
+function runCommand(cmd, name) {
+    const dir = mkdtempSync(join(tmpdir(), 'localutil-b64-'));
+    try {
+        execFileSync('bash', ['-c', cmd + '\n'], { cwd: dir });
+        assert.deepEqual(readdirSync(dir), [name]);
+        return readFileSync(join(dir, name));
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
 test('the shell command recreates the file when run, whatever the name holds', async () => {
     const buf = binary(5000);
     const name = "it's $HOME `id` \"q\".bin";
     await encode(name, buf);
     const cmd = await copiedCommand();
     const lines = cmd.split('\n');
-    assert.equal(lines[0], `base64 -d > 'it'\\''s $HOME \`id\` "q".bin' <<'EOF'`);
+    assert.equal(lines[0], `base64 -d <<'EOF' | gunzip > 'it'\\''s $HOME \`id\` "q".bin'`);
     assert.equal(lines.at(-1), 'EOF');
     assert.ok(lines.slice(1, -1).every(l => l.length <= 76));
-    assert.equal(lines.slice(1, -1).join(''), buf.toString('base64'));
+    assert.deepEqual(gunzipSync(Buffer.from(lines.slice(1, -1).join(''), 'base64')), buf);
+    assert.deepEqual(runCommand(cmd, name), buf);
+});
 
-    const dir = mkdtempSync(join(tmpdir(), 'localutil-b64-'));
-    try {
-        execFileSync('bash', ['-c', cmd + '\n'], { cwd: dir });
-        assert.deepEqual(readdirSync(dir), [name]);
-        assert.deepEqual(readFileSync(join(dir, name)), buf);
-    } finally {
-        rmSync(dir, { recursive: true, force: true });
-    }
+test('the shell command carries the file gzip-compressed, so there is less to paste', async () => {
+    const buf = Buffer.from('PermitRootLogin no\nPasswordAuthentication no\n'.repeat(400));
+    await encode('sshd_config', buf);
+    const cmd = await copiedCommand();
+    assert.ok(cmd.length < buf.toString('base64').length / 10);
+    assert.deepEqual(runCommand(cmd, 'sshd_config'), buf);
 });
 
 test('the shell command is offered for encoded files only', async () => {
     await encode('empty', Buffer.alloc(0));
-    assert.equal(await copiedCommand(), "base64 -d > 'empty' <<'EOF'\nEOF");
+    assert.deepEqual(runCommand(await copiedCommand(), 'empty'), Buffer.alloc(0));
 
     await decode('notes.txt.b64', Buffer.from('hello').toString('base64'));
     assert.equal(await visible('#bf-copy-cmd'), false);
