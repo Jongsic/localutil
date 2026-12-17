@@ -1200,7 +1200,7 @@ window.LOCALUTIL_I18N = Object.assign(window.LOCALUTIL_I18N || {}, {
         "Source is not square — it will be stretched to fit each icon.": "원본이 정사각형이 아닙니다 — 각 아이콘에 맞게 늘어납니다.",
         "Source type": "소스 유형",
         "Space (48 65 6C)": "공백 (48 65 6C)",
-        "Space-separated words. They don't have to be in the BIP39 wordlist — invalid phrases still derive keys (with a warning).": "공백으로 구분된 단어입니다. BIP39 단어 목록에 있을 필요는 없습니다 — 잘못된 문구도 (경고와 함께) 키를 유도합니다.",
+        "Space-separated words. A valid BIP39 phrase derives as you type. Any other phrase still derives keys (with a warning) once you leave the field or press Create root key.": "공백으로 구분된 단어입니다. 유효한 BIP39 문구는 입력하는 즉시 유도됩니다. 그 밖의 문구도 입력란을 벗어나거나 루트 키 생성을 누르면 (경고와 함께) 키를 유도합니다.",
         "Specific credential": "특정 자격 증명",
         "Split into the BIP32 master key": "BIP32 마스터 키로 분리",
         "Split key": "키 분할",

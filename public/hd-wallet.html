@@ -312,7 +312,7 @@
                                     <label for="hd-mnemonic">Mnemonic words</label>
                                     <textarea id="hd-mnemonic" rows="2"
                                         placeholder="e.g. abandon abandon abandon … about"></textarea>
-                                    <div class="field-hint">Space-separated words. They don't have to be in the BIP39 wordlist — invalid phrases still derive keys (with a warning).</div>
+                                    <div class="field-hint">Space-separated words. A valid BIP39 phrase derives as you type. Any other phrase still derives keys (with a warning) once you leave the field or press Create root key.</div>
                                     <div class="hd-preset-row" id="hd-word-presets">
                                         <button id="btn-hd-random" class="btn btn-small" type="button" title="Generates a fresh BIP39 phrase with your browser's cryptographic RNG (crypto.getRandomValues)">🎲 Generate mnemonic</button>
                                         <a href="#" data-words="12" class="hd-preset active">12 words</a>
@@ -600,6 +600,7 @@
 
             let rootNode = null; // ethers HDNodeWallet used for the Derive accounts table
             let shownHexKey = null; // the raw hex key the output currently shows, if any
+            let shownSeed = null; // the phrase + passphrase the output currently shows, if any
 
             function showWarn(msg) { warnEl.textContent = msg; warnEl.style.display = msg ? 'block' : 'none'; }
             function showErr(msg) { errEl.textContent = msg; errEl.style.display = msg ? 'block' : 'none'; }
@@ -1234,6 +1235,7 @@
 
             function resetOutput() {
                 shownHexKey = null;
+                shownSeed = null;
                 showErr(''); showWarn('');
                 stepsCard.style.display = 'none';
                 summaryEl.style.display = 'none';
@@ -1326,7 +1328,30 @@
                 summaryEl.style.display = 'flex';
                 derivePanel.style.display = 'block';
                 derive();
+                shownSeed = seedKey(phrase, passphrase);
             }
+
+            const seedPhrase = () => mnemonicInput.value.trim().replace(/\s+/g, ' ');
+            const seedKey = (phrase, passphrase) => phrase + '\n' + passphrase;
+
+            // Live seed handling, mirroring the hex tab: derive the moment the
+            // phrase is a valid BIP39 mnemonic. Anything else stays quiet while
+            // typing and is derived (with the warning) on commit — a phrase
+            // outside the wordlist is still a legitimate input here.
+            function handleSeedInput(commit) {
+                const phrase = seedPhrase();
+                syncWordPreset(phrase);
+                if (!phrase) { resetOutput(); return; }
+                // Unchanged (e.g. the blur after typing it): keep the output, so
+                // a click that caused the blur still lands on what it was aimed at.
+                if (seedKey(phrase, passInput.value) === shownSeed) return;
+                if (commit || isValidBip39(phrase)) { generateFromSeed(); return; }
+                resetOutput();
+            }
+            mnemonicInput.addEventListener('input', () => handleSeedInput(false));
+            mnemonicInput.addEventListener('change', () => handleSeedInput(true));
+            // The passphrase changes every key: keep whatever is shown in step.
+            passInput.addEventListener('input', () => handleSeedInput(shownSeed !== null));
 
             // --- Raw hex root key -------------------------------------------------
             // Accepts 64 hex chars with or without 0x, ignoring all whitespace.
@@ -2051,6 +2076,15 @@
                     wordPresets.forEach(x => x.classList.toggle('active', x === a));
                 });
             });
+
+            // Follow the phrase in the field: a typed or pasted 24-word phrase
+            // selects "24 words". Other lengths leave the choice alone.
+            function syncWordPreset(phrase) {
+                const count = phrase ? phrase.split(' ').length : 0;
+                if (![...wordPresets].some(a => Number(a.dataset.words) === count)) return;
+                selectedWords = count;
+                wordPresets.forEach(a => a.classList.toggle('active', Number(a.dataset.words) === count));
+            }
 
             function randomMnemonic(words) {
                 // BIP39 entropy: 12→16, 15→20, 18→24, 21→28, 24→32 bytes

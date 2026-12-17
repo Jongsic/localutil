@@ -55,6 +55,42 @@ test('seed mode: BIP39 vector derives the expected master key', async () => {
     assert.equal(await env.page.$$eval('#hd-table-wrap tbody tr', r => r.length), 30);
 });
 
+test('seed mode: derives live from a valid phrase and follows its word count', async () => {
+    await env.goto('hd-wallet.html');
+    const activeWords = () => env.page.$eval('#hd-word-presets .hd-preset.active', e => e.dataset.words);
+
+    // An unfinished phrase stays quiet while typing.
+    await env.page.fill('#hd-mnemonic', TEST_MNEMONIC.replace(/ about$/, ''));
+    assert.equal(await env.page.$eval('#hd-summary', e => e.style.display), 'none');
+    assert.equal(await env.page.$eval('#hd-warn', e => e.style.display), 'none');
+
+    // The valid phrase derives from the input event alone.
+    await env.page.fill('#hd-mnemonic', TEST_MNEMONIC);
+    await env.page.waitForSelector('#hd-summary .card');
+    const plain = await summaryValue(env.page, 'ETH Address');
+    assert.equal(await activeWords(), '12');
+
+    // The passphrase changes every key, and the output keeps up with it.
+    await env.page.fill('#hd-passphrase', 'TREZOR');
+    assert.notEqual(await summaryValue(env.page, 'ETH Address'), plain);
+    await env.page.fill('#hd-passphrase', '');
+    assert.equal(await summaryValue(env.page, 'ETH Address'), plain);
+
+    // A pasted 24-word phrase selects the matching length.
+    const long = await env.page.evaluate(() => ethers.Mnemonic.fromEntropy(new Uint8Array(32)).phrase);
+    await env.page.fill('#hd-mnemonic', long);
+    assert.equal(await activeWords(), '24');
+    assert.notEqual(await summaryValue(env.page, 'ETH Address'), plain);
+
+    // A phrase outside the wordlist derives on commit, with the warning.
+    await env.page.fill('#hd-mnemonic', 'correct horse battery staple');
+    assert.equal(await env.page.$eval('#hd-summary', e => e.style.display), 'none');
+    await env.page.dispatchEvent('#hd-mnemonic', 'change');
+    await env.page.waitForSelector('#hd-summary .card');
+    assert.match(await env.page.$eval('#hd-warn', e => e.textContent), /not a valid BIP39 mnemonic/);
+    assert.equal(await activeWords(), '24');
+});
+
 test('hex mode: derives live from messy input, no button needed', async () => {
     await env.goto('hd-wallet.html');
     await env.page.click('#hd-mode button[data-mode="hex"]');
