@@ -535,7 +535,8 @@ select {
 }
 
 textarea {
-    flex: 1;
+    /* grows to fill a pane, but starts from its own height so the resize grip takes effect */
+    flex: 1 1 auto;
     min-height: 120px;
     font-family: var(--font-mono);
     font-size: 1rem;
