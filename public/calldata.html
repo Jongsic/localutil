@@ -29,78 +29,144 @@
     <script src="vendor/ethers.umd.min.js"></script>
     <script src="abis.js"></script>
     <style>
-        /* Two-column workspace: definition + members + decode on the left, log on the right */
-        #tool-calldata .tool-shell { max-width: 1360px; }
-        .cd-layout {
+        /* --- Tabs: ABI · Encode · Decode · History -------------------------------- */
+        .cd-tabs { align-self: flex-start; max-width: 100%; flex-wrap: wrap; }
+        .cd-tabs button { display: inline-flex; align-items: baseline; gap: 6px; }
+        .cd-tab-count { color: var(--text-faint); font-weight: 500; }
+        .cd-tab-count:empty { display: none; }
+        .cd-panel[hidden] { display: none; }
+
+        /* Work on the left, what it produced on the right; the right side stays in view. */
+        .cd-split {
             display: grid;
             grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
             gap: 16px;
             align-items: start;
         }
-        .cd-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-        .cd-col-right { position: sticky; top: 0; }
-        .cd-log-scroll { max-height: calc(100vh - 220px); overflow-y: auto; }
-        @media (max-width: 1024px) {
-            .cd-layout { grid-template-columns: 1fr; }
-            .cd-col-right { position: static; }
-            .cd-log-scroll { max-height: none; }
+        .cd-pane { min-width: 0; }
+        .cd-pane-sticky {
+            position: sticky;
+            top: 0;
+            max-height: calc(100vh - 124px);
+            max-height: calc(100dvh - 124px);
+            overflow-y: auto;
         }
+        @media (max-width: 1024px) {
+            .cd-split { grid-template-columns: minmax(0, 1fr); }
+            .cd-pane-sticky { position: static; max-height: none; overflow-y: visible; }
+        }
+        .cd-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+        .cd-card-head > div:first-child { flex: 1 1 320px; min-width: 0; }
+        .cd-card-head .card-subtitle { margin: 0; }
+        .cd-card-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .cd-card-actions select { width: auto; max-width: min(100%, 280px); }
+        .cd-toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+        .cd-toolbar input { flex: 1; min-width: 0; }
+        .cd-empty { color: var(--text-faint); font-size: 1rem; padding: 6px 2px; }
 
-        /* --- ABI editor with a highlight overlay ------------------------------- */
+        /* One chevron for every fold on the page; it points down when open. */
+        .cd-chev {
+            flex: 0 0 auto;
+            align-self: center;
+            display: inline-block;
+            width: 7px;
+            height: 7px;
+            margin: 0 5px 0 3px;
+            border-right: 2px solid var(--text-muted);
+            border-bottom: 2px solid var(--text-muted);
+            transform: rotate(-45deg);
+            transition: transform 0.12s;
+        }
+        .cd-entry.open > .cd-entry-head .cd-chev,
+        .cd-group.open > .cd-group-head .cd-chev,
+        .cd-log-item.open > .cd-log-head .cd-chev { transform: rotate(45deg); }
+
+        /* --- ABI inputs -------------------------------------------------------------- */
+        .cd-entries { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); gap: 10px; align-items: start; }
+        .cd-entry { min-width: 0; border: 1px solid var(--border-color); border-radius: var(--r-sm); background: var(--bg-subtle); }
+        .cd-entry-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+        .cd-fold {
+            flex: 0 0 auto;
+            padding: 4px 6px;
+            border: none;
+            border-radius: var(--r-xs);
+            background: transparent;
+            font: inherit;
+            cursor: pointer;
+        }
+        .cd-fold:hover { background: var(--bg-hover); }
+        .cd-entry-head .cd-entry-name { flex: 1 1 120px; min-width: 0; padding: 6px 10px; font-weight: 600; }
+        .cd-entry-count { flex: 0 0 auto; color: var(--text-faint); font-size: 1rem; white-space: nowrap; }
+        .cd-entry-body { display: none; flex-direction: column; gap: 8px; padding: 0 8px 8px; }
+        .cd-entry.open .cd-entry-body { display: flex; }
+        /* The input waiting to be filled keeps its place above the list. */
+        .cd-new { max-width: 760px; margin-bottom: 14px; }
+        .cd-new .cd-fold { display: none; }
+        .cd-new .cd-entry { border-style: dashed; }
+        .cd-new .cd-entry-body { display: flex; }
+        .cd-entries:empty { display: none; }
+
+        /* Source editor: the text is typed into a see-through textarea laid over its
+           own highlighted copy, which also gives the box its height. */
         .cd-editor {
-            position: relative;
-            height: 320px;
-            min-height: 160px;
+            display: grid;
+            grid-template-rows: minmax(0, 1fr);
+            min-height: 46px;
+            max-height: 420px;
             resize: vertical;
             overflow: hidden;
             border: 1px solid var(--border-color);
             border-radius: var(--r-sm);
             background: var(--bg-input);
         }
-        .cd-editor:focus-within {
-            border-color: var(--primary);
-            box-shadow: 0 0 0 3px var(--primary-ring);
-        }
-        .cd-editor pre,
-        .cd-editor textarea {
-            position: absolute;
-            inset: 0;
+        .cd-editor:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); }
+        .cd-editor > pre,
+        .cd-editor > textarea {
+            grid-area: 1 / 1;
+            width: 100%;
+            min-width: 0;
+            min-height: 0;
             margin: 0;
             padding: 10px 13px;
-            font-family: var(--font-mono);
-            font-size: 1rem;
-            line-height: 1.55;
-            white-space: pre-wrap;
-            word-break: break-all;
-            overflow-y: auto;
             border: none;
             border-radius: 0;
             background: transparent;
+            font-family: var(--font-mono);
+            font-size: 1rem;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            overflow-y: auto;
+            scrollbar-gutter: stable;
         }
-        .cd-editor pre { pointer-events: none; color: var(--text-main); }
-        .cd-editor textarea {
+        .cd-editor > pre { pointer-events: none; color: var(--text-main); }
+        .cd-editor > textarea {
+            flex: none;
+            height: 100%;
             resize: none;
             outline: none;
             box-shadow: none;
             color: transparent;
             caret-color: var(--text-main);
-            min-height: 0;
         }
-        .cd-editor textarea::placeholder { color: var(--text-faint); }
-        .cd-editor textarea::selection { background: var(--primary-ring); }
-        /* highlight token colors */
+        .cd-editor > textarea::selection { background: var(--primary-ring); }
+
+        /* Token colors, shared by the editors, the lists and the results. */
         .tok-key { color: var(--primary); }
         .tok-str { color: var(--success); }
         .tok-num { color: var(--warning); }
         .tok-lit { color: var(--danger); }
-
-        .cd-editor-tools { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+        .tok-kw { color: var(--danger); }
+        .tok-type { color: var(--primary); }
+        .cd-entry-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
         .cd-error {
             padding: 11px 14px;
             border-radius: var(--r-sm);
             font-size: 1rem;
             line-height: 1.5;
+            white-space: pre-wrap;
+            word-break: break-word;
             border: 1px solid var(--danger);
             color: var(--danger);
             background: color-mix(in srgb, var(--danger) 10%, transparent);
@@ -115,32 +181,49 @@
             background: color-mix(in srgb, var(--primary) 8%, transparent);
         }
 
-        /* --- Members (functions & events) list --------------------------------- */
-        .cd-members { display: flex; flex-direction: column; gap: 6px; }
-        .cd-member {
-            border: 1px solid var(--border-color);
+        /* --- Functions & events, grouped by the input they came from -------------- */
+        .cd-groups { display: flex; flex-direction: column; gap: 8px; }
+        .cd-group { border: 1px solid var(--border-color); border-radius: var(--r-sm); }
+        .cd-group-head {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            width: 100%;
+            padding: 9px 10px;
+            border: none;
             border-radius: var(--r-sm);
-            background: var(--bg-subtle);
-            overflow: hidden;
+            background: transparent;
+            color: var(--text-main);
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
         }
-        .cd-member-head {
+        .cd-group-head:hover { background: var(--bg-hover); }
+        .cd-group-name { flex: 1; min-width: 0; font-weight: 650; word-break: break-word; }
+        .cd-group-count { flex: 0 0 auto; color: var(--text-faint); font-size: 1rem; white-space: nowrap; }
+        .cd-members { display: none; flex-direction: column; gap: 4px; padding: 0 8px 8px; }
+        .cd-group.open > .cd-members,
+        .cd-groups.filtering .cd-members { display: flex; }
+        .cd-member {
             display: flex;
             align-items: center;
             gap: 8px;
             width: 100%;
-            padding: 9px 12px;
-            border: none;
-            background: transparent;
+            padding: 8px 12px;
+            border: 1px solid var(--border-color);
+            border-radius: var(--r-sm);
+            background: var(--bg-subtle);
             color: var(--text-main);
             font-family: var(--font-mono);
             font-size: 1rem;
             text-align: left;
             cursor: pointer;
         }
-        .cd-member-head:hover { background: var(--bg-hover); }
-        .cd-member.open .cd-member-head { border-bottom: 1px solid var(--border-color); background: var(--bg-content); }
+        .cd-member:hover { background: var(--bg-hover); }
+        .cd-member.selected { border-color: var(--primary); background: var(--primary-soft); }
         .cd-member-kind {
             flex: 0 0 auto;
+            font-family: var(--font-mono);
             font-size: 1rem;
             font-weight: 700;
             padding: 1px 7px;
@@ -150,19 +233,22 @@
         .cd-member-kind.ev { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
         .cd-member-sig { flex: 1; min-width: 0; word-break: break-all; }
         .cd-member-hash { flex: 0 0 auto; color: var(--text-faint); font-size: 1rem; }
-        .cd-member-body { padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--bg-content); }
+
+        /* --- The selected function or event: its facts, its arguments, its result --- */
+        .cd-form { display: flex; flex-direction: column; gap: 10px; }
+        .cd-form-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 1rem; font-weight: 600; word-break: break-all; }
+        .cd-form-src { color: var(--text-muted); font-family: var(--font-ui, system-ui, sans-serif); font-weight: 400; }
         .cd-member-meta {
             display: flex;
             gap: 8px;
             align-items: baseline;
+            flex-wrap: wrap;
             font-family: var(--font-mono);
             font-size: 1rem;
             word-break: break-all;
         }
-        .cd-member-meta .k { flex: 0 0 86px; color: var(--text-muted); font-family: inherit; font-weight: 600; font-size: 1rem; }
-        .cd-member-meta .v { flex: 1; min-width: 0; }
-        .cd-members-empty { color: var(--text-faint); font-size: 1rem; padding: 6px 2px; }
-
+        .cd-member-meta .k { flex: 0 0 96px; white-space: nowrap; color: var(--text-muted); font-family: inherit; font-weight: 600; font-size: 1rem; }
+        .cd-member-meta .v { flex: 1 1 160px; min-width: 0; }
         .cd-arg-label { display: flex; align-items: baseline; gap: 8px; }
         .cd-arg-type {
             font-family: var(--font-mono);
@@ -182,43 +268,27 @@
             border-radius: var(--r-xs);
             padding: 1px 7px;
         }
+        .cd-result { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--border-color); }
+        .cd-result:empty { display: none; }
 
-        /* --- Log entries (Remix-style, newest on top) --------------------------- */
-        .cd-log-item {
-            padding: 12px 14px;
-            background-color: var(--bg-subtle);
-            border: 1px solid var(--border-color);
-            border-radius: var(--r-sm);
-        }
-        .cd-log-head {
-            display: flex;
-            align-items: baseline;
-            justify-content: space-between;
-            gap: 10px;
-            flex-wrap: wrap;
-            margin-bottom: 6px;
-        }
-        .cd-log-sig { font-family: var(--font-mono); font-size: 1rem; font-weight: 600; word-break: break-all; }
+        /* --- A result: what came out, and what went in ------------------------------- */
+        .cd-res-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+        .cd-log-sig { flex: 1 1 160px; min-width: 0; font-family: var(--font-mono); font-size: 1rem; font-weight: 600; word-break: break-all; }
+        .cd-log-op { flex: 0 0 auto; color: var(--text-muted); font-size: 1rem; }
         .cd-log-time { font-size: 1rem; color: var(--text-faint); white-space: nowrap; }
-        .cd-log-args {
-            font-family: var(--font-mono);
-            font-size: 1rem;
-            color: var(--text-muted);
-            word-break: break-all;
-            margin-bottom: 8px;
-        }
+        .cd-block { margin-top: 8px; }
+        .cd-block-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
         .cd-log-block-title {
             font-size: 1rem;
             font-weight: 700;
             letter-spacing: 0.05em;
             text-transform: uppercase;
             color: var(--text-faint);
-            margin: 10px 0 4px;
+            white-space: nowrap;
         }
-        .cd-log-data { display: flex; align-items: flex-start; gap: 8px; }
+        .cd-block-src { flex: 1; min-width: 0; color: var(--text-muted); font-size: 1rem; word-break: break-word; }
+        .cd-block-head .btn { margin-left: auto; }
         .cd-log-hex {
-            flex: 1;
-            min-width: 0;
             font-family: var(--font-mono);
             font-size: 1rem;
             word-break: break-all;
@@ -230,17 +300,45 @@
         }
         .cd-log-hex .cd-selector { color: var(--primary); font-weight: 700; }
 
-        /* Decode output */
-        .cd-decoded {
-            font-family: var(--font-mono);
-            font-size: 1rem;
-            white-space: pre-wrap;
-            word-break: break-all;
-            background: var(--bg-input);
-            border: 1px solid var(--border-color);
+        /* --- History: a title per result, opened on click ---------------------------- */
+        .cd-log { display: flex; flex-direction: column; gap: 6px; }
+        .cd-log-item { border: 1px solid var(--border-color); border-radius: var(--r-sm); background: var(--bg-subtle); }
+        .cd-log-head {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            flex-wrap: wrap;
+            width: 100%;
+            padding: 9px 12px;
+            border: none;
             border-radius: var(--r-sm);
-            padding: 12px 14px;
+            background: transparent;
+            color: var(--text-main);
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
         }
+        .cd-log-head:hover { background: var(--bg-hover); }
+        .cd-log-body { display: none; padding: 0 12px 12px; }
+        .cd-log-item.open > .cd-log-body { display: block; }
+
+        /* Import / export dialog */
+        dialog.cd-dialog {
+            width: min(820px, calc(100vw - 32px)); max-width: none;
+            max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px);
+            margin: auto; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--r-lg);
+            background: var(--bg-content); color: var(--text-main); box-shadow: var(--shadow-lg);
+        }
+        dialog.cd-dialog[open] { display: flex; flex-direction: column; }
+        dialog.cd-dialog::backdrop { background: rgba(4, 8, 16, 0.6); }
+        .cd-dialog-head {
+            flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+            padding: 16px 18px 12px; border-bottom: 1px solid var(--border-color);
+        }
+        .cd-dialog-head .card-subtitle { margin: 0; }
+        .cd-dialog-body { flex: 0 1 auto; min-height: 0; overflow: auto; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 16px; }
+        .cd-dialog-body textarea { width: 100%; resize: vertical; }
+        #cd-io-out { white-space: pre; }
     </style>
 </head>
 
@@ -260,110 +358,110 @@
 
             <div class="tools-container">
                 <section id="tool-calldata" class="tool-section active">
-                    <div class="tool-shell">
-                        <div class="cd-layout">
-                            <!-- ================= Left column ================= -->
-                            <div class="cd-col">
-                                <!-- Definition card: signature or ABI -->
-                                <div class="card">
-                                    <div class="card-title">Definition</div>
-                                    <div class="card-subtitle">Describe the contract — a single signature, or an ABI. Its functions and events appear below.</div>
+                    <div class="tool-shell wide">
+                        <div class="segmented cd-tabs" id="cd-tabs" role="tablist">
+                            <button type="button" role="tab" data-tab="abi" class="active">ABI <span class="cd-tab-count" id="cd-defs-count" data-i18n-skip></span></button>
+                            <button type="button" role="tab" data-tab="encode">Encode</button>
+                            <button type="button" role="tab" data-tab="decode">Decode</button>
+                            <button type="button" role="tab" data-tab="history">History <span class="cd-tab-count" id="cd-log-count" data-i18n-skip></span></button>
+                        </div>
 
-                                    <div class="segmented mb-2" id="cd-def-mode">
-                                        <button type="button" data-mode="sig" class="active">Signature</button>
-                                        <button type="button" data-mode="abi">Contract ABI</button>
+                        <!-- ================= ABI ================= -->
+                        <div class="cd-panel" data-panel="abi">
+                            <div class="card">
+                                <div class="cd-card-head">
+                                    <div>
+                                        <div class="card-title">ABI inputs</div>
+                                        <div class="card-subtitle">Signatures or ABIs, as many as you need. Each input keeps its own name, and all of them are merged for encoding and decoding.</div>
                                     </div>
-
-                                    <div id="cd-panel-sig">
-                                        <div class="field-group">
-                                            <label for="cd-sig">Signature</label>
-                                            <input type="text" id="cd-sig" class="mono"
-                                                placeholder="transfer(address to, uint256 amount)">
-                                            <div class="field-hint">A plain signature is listed as both a function and an event; <code>indexed</code> makes it event-only. Examples: <code>balanceOf(address)</code> · <code>Transfer(address indexed from, address indexed to, uint256 value)</code></div>
-                                        </div>
+                                    <div class="cd-card-actions">
+                                        <select id="cd-wellknown" class="select-small" aria-label="Well-known ABIs">
+                                            <option value="">Add a well-known ABI…</option>
+                                        </select>
+                                        <button id="btn-cd-copy-merged" class="btn btn-small" type="button">Copy merged ABI</button>
+                                        <button id="btn-cd-io" class="btn btn-small" type="button">Import / export</button>
                                     </div>
-
-                                    <div id="cd-panel-abi" style="display:none;">
-                                        <div class="field-group mb-2">
-                                            <label for="cd-wellknown">Well-known ABIs</label>
-                                            <select id="cd-wellknown">
-                                                <option value="">Custom — paste your own below</option>
-                                            </select>
-                                        </div>
-                                        <div class="field-group">
-                                            <label for="cd-abi">ABI (JSON array or human-readable lines)</label>
-                                            <div class="cd-editor" id="cd-editor">
-                                                <pre id="cd-abi-hl" aria-hidden="true"></pre>
-                                                <textarea id="cd-abi" spellcheck="false"
-                                                    placeholder='[{"type":"function","name":"transfer","inputs":[…]}, …]&#10;or&#10;["function transfer(address to, uint256 amount)", "event Transfer(address indexed from, address indexed to, uint256 value)"]'></textarea>
-                                            </div>
-                                            <div class="cd-editor-tools">
-                                                <button id="btn-cd-format" class="btn btn-small" type="button">Format</button>
-                                                <button id="btn-cd-minify" class="btn btn-small" type="button">Minify</button>
-                                                <span class="field-hint" style="margin-left:auto;">Drag the bottom edge to resize.</span>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <div id="cd-sig-error" class="cd-error mt-2" style="display:none;"></div>
                                 </div>
-
-                                <!-- Members card: functions & events, Remix-style -->
-                                <div class="card" id="cd-members-card" style="display:none;">
-                                    <div class="card-title">Functions &amp; events</div>
-                                    <div class="card-subtitle">Click an item to fill its arguments and encode. Function calldata gets the 4-byte selector; events produce topics + data.</div>
-                                    <div class="field-group mb-2">
-                                        <input type="search" id="cd-member-filter" class="mono" placeholder="Filter by name or type…">
-                                    </div>
-                                    <div class="cd-members" id="cd-members"></div>
-                                    <div class="cd-members-empty" id="cd-members-empty" style="display:none;">No matches.</div>
+                                <div class="field-group cd-new">
+                                    <label>New input</label>
+                                    <div id="cd-new"></div>
                                 </div>
+                                <div class="cd-entries" id="cd-entries"></div>
+                                <div class="field-hint mt-2">A plain signature is listed as both a function and an event; <code>indexed</code> makes it event-only.</div>
+                            </div>
+                        </div>
 
-                                <!-- Decode card -->
-                                <div class="card" id="cd-decode-card" style="display:none;">
+                        <!-- ================= Encode ================= -->
+                        <div class="cd-panel" data-panel="encode" hidden>
+                            <div class="cd-split">
+                                <div class="card cd-pane">
+                                    <div class="cd-card-head">
+                                        <div>
+                                            <div class="card-title">Functions &amp; events <span class="cd-tab-count" id="cd-members-count" data-i18n-skip></span></div>
+                                            <div class="card-subtitle">Pick one to fill its arguments on the right.</div>
+                                        </div>
+                                    </div>
+                                    <div class="cd-toolbar">
+                                        <input type="search" id="cd-member-filter" class="mono" placeholder="Filter by name, type or selector…">
+                                        <button id="btn-cd-fold-all" class="btn btn-small" type="button">Collapse all</button>
+                                    </div>
+                                    <div class="cd-groups" id="cd-groups"></div>
+                                    <div class="cd-empty" id="cd-members-empty" style="display:none;">No matches.</div>
+                                    <div class="cd-empty" id="cd-members-none" style="display:none;">Nothing to encode yet — add a signature or an ABI in the ABI tab.</div>
+                                </div>
+                                <div class="card cd-pane cd-pane-sticky" id="cd-enc-pane">
+                                    <div class="cd-empty" id="cd-enc-empty">Function calldata gets the 4-byte selector; events produce topics + data.</div>
+                                    <div id="cd-enc-form"></div>
+                                    <div class="cd-result" id="cd-enc-result"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ================= Decode ================= -->
+                        <div class="cd-panel" data-panel="decode" hidden>
+                            <div class="cd-split">
+                                <div class="card cd-pane">
                                     <div class="card-title">Decode</div>
-                                    <div class="card-subtitle">Paste calldata to decode a function call, or topics + data to decode an event log. With an ABI, the matching fragment is found automatically.</div>
+                                    <div class="card-subtitle">Paste calldata to decode a function call, or topics + data to decode an event log. The matching definition is found across every input.</div>
                                     <div class="field-group">
                                         <label for="cd-dec-data">Calldata / event data</label>
-                                        <textarea id="cd-dec-data" rows="4" class="mono"
+                                        <textarea id="cd-dec-data" rows="8" class="mono"
                                             placeholder="0xa9059cbb… (function calldata)&#10;or the log's data hex when decoding an event"></textarea>
                                         <div class="field-hint"><code>0x</code> prefix is optional, and whitespace or line breaks are ignored.</div>
                                     </div>
                                     <div class="field-group mt-2">
                                         <label for="cd-dec-topics">Topics (event logs only)</label>
-                                        <textarea id="cd-dec-topics" rows="3" class="mono"
+                                        <textarea id="cd-dec-topics" rows="4" class="mono"
                                             placeholder='Leave empty for function calldata.&#10;JSON array or one topic per line: ["0xddf2…", "0x0000…"]'></textarea>
                                     </div>
                                     <div id="cd-decode-error" class="cd-error mt-2" style="display:none;"></div>
-                                    <div id="cd-decode-note" class="cd-note mt-2" style="display:none;"></div>
                                     <div class="flex-row gap-1 mt-2">
                                         <button id="btn-cd-decode" class="btn btn-primary" style="margin-left:auto;">Decode</button>
                                     </div>
-                                    <div class="field-group mt-2" id="cd-decoded-group" style="display:none;">
-                                        <label>Decoded</label>
-                                        <div class="cd-decoded" id="cd-decoded"></div>
-                                        <div class="flex-row gap-1 mt-1">
-                                            <button id="btn-cd-copy-decoded" class="btn btn-small" style="margin-left:auto;">Copy JSON</button>
-                                        </div>
-                                    </div>
+                                </div>
+                                <div class="card cd-pane cd-pane-sticky">
+                                    <div class="card-title">Decoded</div>
+                                    <div class="cd-empty" id="cd-dec-empty">The decoded arguments appear here.</div>
+                                    <div id="cd-decode-note" class="cd-note mb-2" style="display:none;"></div>
+                                    <div id="cd-dec-result"></div>
                                 </div>
                             </div>
+                        </div>
 
-                            <!-- ================= Right column ================= -->
-                            <div class="cd-col cd-col-right">
-                                <div class="card">
-                                    <div class="log-header mb-2">
-                                        <div>
-                                            <div class="card-title" style="margin:0;">Generated</div>
-                                            <div class="field-hint">Newest first · stored locally · last 20</div>
-                                        </div>
-                                        <button id="btn-cd-clear-log" class="btn btn-small">Clear</button>
+                        <!-- ================= History ================= -->
+                        <div class="cd-panel" data-panel="history" hidden>
+                            <div class="card">
+                                <div class="cd-card-head">
+                                    <div>
+                                        <div class="card-title">History</div>
+                                        <div class="card-subtitle">Everything encoded or decoded here. Newest first · stored locally · last 20</div>
                                     </div>
-                                    <div class="cd-log-scroll">
-                                        <div class="flex-col" id="cd-log" style="gap:10px;"></div>
-                                        <div id="cd-log-empty" class="field-hint">Nothing generated yet.</div>
+                                    <div class="cd-card-actions">
+                                        <button id="btn-cd-clear-log" class="btn btn-small" type="button">Clear</button>
                                     </div>
                                 </div>
+                                <div class="cd-log" id="cd-log"></div>
+                                <div id="cd-log-empty" class="cd-empty">Nothing generated yet.</div>
                             </div>
                         </div>
                     </div>
@@ -372,240 +470,583 @@
         </main>
     </div>
 
+    <!-- Import / export every input with its name -->
+    <dialog id="cd-io" class="cd-dialog" aria-labelledby="cd-io-title">
+        <div class="cd-dialog-head">
+            <div>
+                <div class="card-title" id="cd-io-title">Import / export inputs</div>
+                <div class="card-subtitle">Every input with its name, as JSON. Whatever you paste is appended to the inputs you already have.</div>
+            </div>
+            <button id="btn-cd-io-close" class="btn btn-small btn-ghost" type="button">Close</button>
+        </div>
+        <div class="cd-dialog-body">
+            <div class="field-group">
+                <label for="cd-io-out">Current inputs</label>
+                <textarea id="cd-io-out" rows="8" class="mono" readonly spellcheck="false"></textarea>
+                <div class="flex-row gap-1">
+                    <button id="btn-cd-io-copy" class="btn btn-small" type="button" style="margin-left:auto;">Copy all</button>
+                </div>
+            </div>
+            <div class="field-group">
+                <label for="cd-io-in">Paste to append</label>
+                <textarea id="cd-io-in" rows="8" class="mono" spellcheck="false"
+                    placeholder="An export from this page, or any ABI or signature list — that becomes one new input."></textarea>
+                <div id="cd-io-error" class="cd-error" style="display:none;"></div>
+                <div class="flex-row gap-1">
+                    <button id="btn-cd-io-append" class="btn btn-primary btn-small" type="button" style="margin-left:auto;">Append</button>
+                </div>
+            </div>
+        </div>
+    </dialog>
+
     <!-- Toast Notification -->
     <div id="toast" class="toast">Copied to clipboard!</div>
 
     <script src="app.js"></script>
     <script>
         document.addEventListener('DOMContentLoaded', () => {
-            const STORAGE_KEY = 'localutil-calldata-log-v2';
+            const LOG_KEY = 'localutil-calldata-log-v3';
+            const INPUTS_KEY = 'localutil-calldata-inputs-v1';
+            const UI_KEY = 'localutil-calldata-ui-v1';
             const MAX_LOG = 20;
+            const SRC_PLACEHOLDER = 'transfer(address to, uint256 amount)\n'
+                + 'or a JSON ABI, a build artifact with an "abi" field, or one signature per line';
 
-            const sigInput = document.getElementById('cd-sig');
-            const abiInput = document.getElementById('cd-abi');
-            const abiHl = document.getElementById('cd-abi-hl');
+            const entriesEl = document.getElementById('cd-entries');
+            const newEl = document.getElementById('cd-new');
             const wellknownPick = document.getElementById('cd-wellknown');
-            const sigError = document.getElementById('cd-sig-error');
-            const membersCard = document.getElementById('cd-members-card');
-            const membersEl = document.getElementById('cd-members');
+            const groupsEl = document.getElementById('cd-groups');
             const membersEmpty = document.getElementById('cd-members-empty');
+            const membersNone = document.getElementById('cd-members-none');
             const memberFilter = document.getElementById('cd-member-filter');
-            const decodeCard = document.getElementById('cd-decode-card');
+            const foldAllBtn = document.getElementById('btn-cd-fold-all');
+            const encPane = document.getElementById('cd-enc-pane');
+            const encEmpty = document.getElementById('cd-enc-empty');
+            const encForm = document.getElementById('cd-enc-form');
+            const encResult = document.getElementById('cd-enc-result');
             const decData = document.getElementById('cd-dec-data');
             const decTopics = document.getElementById('cd-dec-topics');
             const decodeError = document.getElementById('cd-decode-error');
             const decodeNote = document.getElementById('cd-decode-note');
-            const decodedGroup = document.getElementById('cd-decoded-group');
-            const decodedEl = document.getElementById('cd-decoded');
+            const decEmpty = document.getElementById('cd-dec-empty');
+            const decResult = document.getElementById('cd-dec-result');
             const logEl = document.getElementById('cd-log');
             const logEmpty = document.getElementById('cd-log-empty');
 
-            let defMode = 'sig';
-            let abiIface = null;          // ethers.Interface (ABI mode)
-            let members = [];             // [{frag, kind: 'function'|'event'}]
-            const openKeys = new Set();   // expanded members, by canonical key
-            const savedArgs = new Map();  // "kind sighash#i" -> value, survives list rebuilds
-
-            // --- Mode switch -------------------------------------------------------
-            const defModeButtons = document.querySelectorAll('#cd-def-mode button');
-            const defPanels = { sig: document.getElementById('cd-panel-sig'), abi: document.getElementById('cd-panel-abi') };
-            defModeButtons.forEach(b => b.addEventListener('click', () => {
-                defMode = b.dataset.mode;
-                defModeButtons.forEach(x => x.classList.toggle('active', x === b));
-                Object.entries(defPanels).forEach(([m, el]) => el.style.display = m === defMode ? '' : 'none');
-                if (defMode === 'sig') parseSignature(); else parseAbi();
-            }));
-
-            // --- ABI editor: JSON highlight overlay ---------------------------------
-            function escapeHtml(s) {
-                return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            // --- Small helpers -----------------------------------------------------
+            function el(tag, cls, text) {
+                const n = document.createElement(tag);
+                if (cls) n.className = cls;
+                if (text != null) n.textContent = text;
+                return n;
             }
-            function highlight(src) {
-                // strings (keys get their own color), numbers, and literals
-                return escapeHtml(src).replace(
-                    /("(?:[^"\\]|\\.)*")(\s*:)?|\b(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b|\b(true|false|null)\b/g,
-                    (m, str, colon, num, lit) => {
-                        if (str) return '<span class="' + (colon ? 'tok-key' : 'tok-str') + '">' + str + '</span>' + (colon || '');
-                        if (num) return '<span class="tok-num">' + num + '</span>';
-                        return '<span class="tok-lit">' + lit + '</span>';
-                    });
+            // Text that is data (signatures, hex, names): never run through the translator.
+            function raw(tag, cls, text) {
+                const n = el(tag, cls, text);
+                n.setAttribute('data-i18n-skip', '');
+                return n;
             }
-            function syncHighlight() {
-                // trailing newline keeps the pre's scroll height in step with the textarea
-                abiHl.innerHTML = highlight(abiInput.value) + '\n';
-                abiHl.scrollTop = abiInput.scrollTop;
-                abiHl.scrollLeft = abiInput.scrollLeft;
-            }
-            abiInput.addEventListener('scroll', () => {
-                abiHl.scrollTop = abiInput.scrollTop;
-                abiHl.scrollLeft = abiInput.scrollLeft;
-            });
-
-            // --- Format / minify ------------------------------------------------------
-            function reformat(pretty) {
-                const raw = abiInput.value.trim();
-                if (!raw) return;
+            function errMsg(e) { return (e && e.shortMessage) || (e && e.message) || String(e); }
+            function load(key, fallback) {
                 try {
-                    const parsed = JSON.parse(raw);
-                    abiInput.value = pretty ? JSON.stringify(parsed, null, '\t') : JSON.stringify(parsed);
-                } catch (e) {
-                    // human-readable lines: normalize to a JSON array of strings
-                    const lines = raw.split('\n').map(s => s.trim().replace(/,$/, '').replace(/^"|"$/g, '')).filter(Boolean);
-                    abiInput.value = pretty ? JSON.stringify(lines, null, '\t') : JSON.stringify(lines);
-                }
-                syncHighlight();
-                parseAbi();
+                    const s = localStorage.getItem(key);
+                    return s ? JSON.parse(s) : fallback;
+                } catch (e) { return fallback; }
             }
-            document.getElementById('btn-cd-format').addEventListener('click', () => reformat(true));
-            document.getElementById('btn-cd-minify').addEventListener('click', () => reformat(false));
-
-            // --- Log (localStorage-backed) ---------------------------------------
-            let logs = [];
-            try {
-                const stored = localStorage.getItem(STORAGE_KEY);
-                if (stored) logs = JSON.parse(stored);
-            } catch (e) { logs = []; }
-
-            function saveLogs() { localStorage.setItem(STORAGE_KEY, JSON.stringify(logs)); }
-
+            function save(key, value) {
+                try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage full or blocked */ }
+            }
+            async function copyText(text) {
+                try {
+                    await navigator.clipboard.writeText(text);
+                    window.showToast && window.showToast('Copied to clipboard');
+                } catch (e) {
+                    window.showToast && window.showToast('Copy failed', true);
+                }
+            }
             function copyBtn(text, label) {
-                const btn = document.createElement('button');
-                btn.className = 'btn btn-small';
-                btn.textContent = label || 'Copy';
-                btn.addEventListener('click', async () => {
-                    try {
-                        await navigator.clipboard.writeText(text);
-                        window.showToast && window.showToast('Copied to clipboard');
-                    } catch (e) {
-                        window.showToast && window.showToast('Copy failed', true);
-                    }
-                });
+                const btn = el('button', 'btn btn-small', label || 'Copy');
+                btn.type = 'button';
+                btn.addEventListener('click', () => copyText(text));
                 return btn;
             }
+            // Colors for JSON and for Solidity-style signatures. The text is escaped first,
+            // so the result is safe to set as markup.
+            const TOKENS = new RegExp([
+                '("(?:[^"\\\\]|\\\\.)*")(\\s*:)?',
+                '\\b(0x[0-9a-fA-F]+|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b',
+                '\\b(true|false|null)\\b',
+                '\\b(function|event|error|constructor|fallback|receive|returns|indexed|anonymous|view|pure|payable|nonpayable'
+                    + '|external|public|internal|private|memory|calldata|storage|interface|contract|library|abstract)\\b',
+                '\\b(address|bool|string|bytes\\d*|u?int\\d*|tuple)\\b',
+            ].join('|'), 'g');
+            function highlight(text) {
+                const span = (cls, t) => '<span class="' + cls + '">' + t + '</span>';
+                return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                    .replace(TOKENS, (m, str, colon, num, lit, kw, type) => {
+                        if (str) return span(colon ? 'tok-key' : 'tok-str', str) + (colon || '');
+                        if (num) return span('tok-num', num);
+                        if (lit) return span('tok-lit', lit);
+                        if (kw) return span('tok-kw', kw);
+                        return span('tok-type', type);
+                    });
+            }
+            function code(tag, cls, text) {
+                const n = raw(tag, cls);
+                n.innerHTML = highlight(text);
+                return n;
+            }
+            function kindBadge(kind) {
+                return raw('span', 'cd-member-kind ' + (kind === 'event' ? 'ev' : 'fn'), kind === 'event' ? 'event' : 'fn');
+            }
+            try { localStorage.removeItem('localutil-calldata-log-v2'); } catch (e) { /* superseded format */ }
 
-            function hexBlock(hex, highlightBytes) {
-                const el = document.createElement('div');
-                el.className = 'cd-log-hex';
-                if (highlightBytes) {
-                    const sel = document.createElement('span');
-                    sel.className = 'cd-selector';
-                    sel.textContent = hex.slice(0, 2 + highlightBytes * 2);
-                    el.appendChild(sel);
-                    el.appendChild(document.createTextNode(hex.slice(2 + highlightBytes * 2)));
-                } else {
-                    el.textContent = hex;
+            // --- Tabs -------------------------------------------------------------------
+            const ui = load(UI_KEY, null) || {};
+            const tabButtons = [...document.querySelectorAll('#cd-tabs button')];
+            const panels = [...document.querySelectorAll('.cd-panel')];
+            function setTab(name) {
+                if (!panels.some(p => p.dataset.panel === name)) name = 'abi';
+                ui.tab = name;
+                tabButtons.forEach(b => {
+                    b.classList.toggle('active', b.dataset.tab === name);
+                    b.setAttribute('aria-selected', String(b.dataset.tab === name));
+                });
+                panels.forEach(p => { p.hidden = p.dataset.panel !== name; });
+                save(UI_KEY, ui);
+            }
+            tabButtons.forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
+
+            // --- Parsing one input ---------------------------------------------------
+            // An input is free text: a signature, several of them one per line, a JSON
+            // ABI, or a build artifact carrying an "abi" field.
+            const KEYWORD = /^(function|event|error|constructor|fallback|receive)\b/;
+
+            function cleanLine(line) {
+                const s = line.trim().replace(/,$/, '').replace(/^["']|["']$/g, '').trim();
+                if (/^[\[\]{}]*$/.test(s) || s.startsWith('//')) return '';
+                if (/^(interface|contract|library|abstract)\b/.test(s)) return '';
+                return s;
+            }
+
+            function sourceItems(raw) {
+                let json;
+                try { json = JSON.parse(raw); } catch (e) { json = undefined; }
+                if (Array.isArray(json)) return json;
+                if (json && typeof json === 'object') return Array.isArray(json.abi) ? json.abi : [json];
+                if (typeof json === 'string') return [json];
+                return raw.split('\n').map(cleanLine).filter(Boolean);
+            }
+
+            function parseSource(source) {
+                const out = { members: [], errors: [] };
+                const raw = source.trim();
+                if (!raw) return out;
+
+                const seen = new Set();
+                const add = (kind, frag) => {
+                    const key = kind + ' ' + frag.format('full');
+                    if (seen.has(key)) return;
+                    seen.add(key);
+                    const json = JSON.parse(frag.format('json'));
+                    out.members.push({
+                        kind, frag, key,
+                        // what decides how a payload decodes: argument names, types and indexed flags
+                        variant: kind + ' ' + frag.name + ' ' + JSON.stringify(json.inputs) + (json.anonymous ? ' anonymous' : ''),
+                    });
+                };
+
+                sourceItems(raw).forEach(item => {
+                    if (typeof item === 'string') {
+                        const s = item.trim().replace(/;$/, '');
+                        if (!s) return;
+                        if (KEYWORD.test(s)) {
+                            try {
+                                const frag = ethers.Fragment.from(s);
+                                if (frag.type === 'function' || frag.type === 'event') add(frag.type, frag);
+                            } catch (e) { out.errors.push('Cannot parse "' + s + '": ' + errMsg(e)); }
+                            return;
+                        }
+                        // no keyword: it may be either, so offer both
+                        let found = 0, firstErr = null;
+                        try { add('function', ethers.FunctionFragment.from('function ' + s)); found++; }
+                        catch (e) { firstErr = e; }
+                        try { add('event', ethers.EventFragment.from('event ' + s)); found++; }
+                        catch (e) { firstErr = firstErr || e; }
+                        if (!found) out.errors.push('Cannot parse signature "' + s + '": ' + errMsg(firstErr));
+                    } else if (item && typeof item === 'object') {
+                        try {
+                            const frag = ethers.Fragment.from(item);
+                            if (frag.type === 'function' || frag.type === 'event') add(frag.type, frag);
+                        } catch (e) { out.errors.push('Cannot parse ABI entry' + (item.name ? ' "' + item.name + '"' : '') + ': ' + errMsg(e)); }
+                    } else {
+                        out.errors.push('Cannot parse ABI entry: ' + JSON.stringify(item));
+                    }
+                });
+
+                if (!out.members.length && !out.errors.length) out.errors.push('No functions or events found in this ABI.');
+                return out;
+            }
+
+            function countText(members) {
+                const fns = members.filter(m => m.kind === 'function').length;
+                const evs = members.length - fns;
+                const parts = [];
+                if (fns) parts.push(fns + ' fn');
+                if (evs) parts.push(evs + (evs === 1 ? ' event' : ' events'));
+                return parts.join(' · ');
+            }
+
+            // --- Inputs (localStorage-backed) ----------------------------------------
+            let seq = 0;
+            const newId = () => Date.now().toString(36) + '-' + (seq++).toString(36);
+
+            function makeEntry(name, source, open) {
+                const e = { id: newId(), name: name || '', source: source || '', open: open !== false, group: true };
+                e.parsed = parseSource(e.source);
+                return e;
+            }
+
+            let entries = [];
+            (load(INPUTS_KEY, []) || []).forEach(o => {
+                if (!o || typeof o.source !== 'string') return;
+                const e = makeEntry(String(o.name || ''), o.source, o.open);
+                e.group = o.group !== false;
+                entries.push(e);
+            });
+
+            let spare = null;             // the empty input waiting above the list
+            let selected = null;          // the member shown in the encode pane: { e, m }
+            const savedArgs = new Map();  // member -> typed argument values, survives list rebuilds
+
+            const isBlank = e => !e.name.trim() && !e.source.trim();
+            const entryLabel = e => e.name.trim() || 'Input ' + (entries.indexOf(e) + 1);
+            const memberId = (e, m) => e.id + '\n' + m.key;
+
+            function saveEntries() {
+                save(INPUTS_KEY, entries.filter(e => !isBlank(e))
+                    .map(({ name, source, open, group }) => ({ name, source, open, group })));
+            }
+            function updateDefsCount() {
+                const n = entries.filter(e => !isBlank(e)).length;
+                document.getElementById('cd-defs-count').textContent = n ? String(n) : '';
+            }
+
+            // One empty input always waits above the list. Once it has been used and the
+            // focus moves on, it joins the list as it is and a fresh one takes its place.
+            function newSpare() {
+                spare = makeEntry();
+                entries.push(spare);
+                newEl.appendChild(entryNode(spare));
+            }
+            newEl.addEventListener('focusout', ev => {
+                if (newEl.contains(ev.relatedTarget) || !spare || isBlank(spare)) return;
+                entriesEl.appendChild(newEl.firstElementChild);
+                newSpare();
+                saveEntries();
+            });
+
+            function entryNode(e) {
+                const wrap = el('div', 'cd-entry' + (e.open ? ' open' : ''));
+                wrap.dataset.entry = e.id;
+
+                const head = el('div', 'cd-entry-head');
+                const toggle = el('button', 'cd-fold');
+                toggle.type = 'button';
+                toggle.setAttribute('aria-label', 'Toggle editor');
+                toggle.appendChild(el('span', 'cd-chev'));
+                const name = el('input', 'cd-entry-name');
+                name.type = 'text';
+                name.placeholder = 'Name';
+                name.setAttribute('aria-label', 'Name');
+                name.value = e.name;
+                const count = raw('span', 'cd-entry-count');
+                const remove = el('button', 'btn btn-small btn-ghost cd-entry-remove', '✕');
+                remove.type = 'button';
+                remove.title = 'Remove';
+                remove.setAttribute('aria-label', 'Remove');
+                head.appendChild(toggle);
+                head.appendChild(name);
+                head.appendChild(count);
+                head.appendChild(remove);
+
+                const body = el('div', 'cd-entry-body');
+                const editor = el('div', 'cd-editor');
+                const hl = raw('pre');
+                hl.setAttribute('aria-hidden', 'true');
+                const src = el('textarea', 'cd-entry-src');
+                src.spellcheck = false;
+                src.placeholder = SRC_PLACEHOLDER;
+                src.setAttribute('aria-label', 'Signature or ABI');
+                src.value = e.source;
+                editor.appendChild(hl);
+                editor.appendChild(src);
+                src.addEventListener('scroll', () => { hl.scrollTop = src.scrollTop; });
+                const err = el('div', 'cd-error');
+                const tools = el('div', 'cd-entry-tools');
+                const format = el('button', 'btn btn-small', 'Format');
+                format.type = 'button';
+                tools.appendChild(format);
+                body.appendChild(editor);
+                body.appendChild(err);
+                body.appendChild(tools);
+
+                const refresh = () => {
+                    // the trailing newline keeps the copy as tall as the textarea's last empty line
+                    hl.innerHTML = highlight(src.value) + '\n';
+                    hl.scrollTop = src.scrollTop;
+                    count.textContent = countText(e.parsed.members);
+                    const errors = e.parsed.errors;
+                    err.textContent = errors.slice(0, 3).join('\n') + (errors.length > 3 ? '\n… and ' + (errors.length - 3) + ' more' : '');
+                    err.style.display = errors.length ? 'block' : 'none';
+                    tools.style.display = e.source.trim() ? '' : 'none';
+                    remove.style.visibility = isBlank(e) ? 'hidden' : '';
+                };
+                const changed = () => {
+                    refresh();
+                    saveEntries();
+                    updateDefsCount();
+                    renderMembers();
+                };
+
+                src.addEventListener('input', () => {
+                    e.source = src.value;
+                    e.parsed = parseSource(e.source);
+                    changed();
+                });
+                name.addEventListener('input', () => {
+                    e.name = name.value;
+                    changed();
+                });
+                toggle.addEventListener('click', () => {
+                    e.open = !e.open;
+                    wrap.classList.toggle('open', e.open);
+                    saveEntries();
+                });
+                remove.addEventListener('click', () => {
+                    entries = entries.filter(x => x !== e);
+                    [...savedArgs.keys()].forEach(k => { if (k.startsWith(e.id + '\n')) savedArgs.delete(k); });
+                    commitEntries();
+                });
+                format.addEventListener('click', () => {
+                    const text = e.source.trim();
+                    if (!text) return;
+                    let value;
+                    try { value = JSON.parse(text); }
+                    catch (x) { value = text.split('\n').map(cleanLine).filter(Boolean); }
+                    src.value = JSON.stringify(value, null, 2);
+                    src.dispatchEvent(new Event('input'));
+                });
+
+                wrap.appendChild(head);
+                wrap.appendChild(body);
+                refresh();
+                return wrap;
+            }
+
+            // After the list of inputs itself changed (removed, imported, picked).
+            function commitEntries() {
+                entries = entries.filter(e => !isBlank(e));
+                entriesEl.innerHTML = '';
+                newEl.innerHTML = '';
+                entries.forEach(e => entriesEl.appendChild(entryNode(e)));
+                newSpare();
+                saveEntries();
+                updateDefsCount();
+                renderMembers();
+            }
+
+            // New inputs go after the ones in use.
+            function appendEntries(list) {
+                entries = entries.concat(list);
+                commitEntries();
+            }
+
+            (window.WELLKNOWN_ABIS || []).forEach(entry => {
+                const opt = document.createElement('option');
+                opt.value = entry.key;
+                opt.textContent = entry.name;
+                wellknownPick.appendChild(opt);
+            });
+            wellknownPick.addEventListener('change', () => {
+                const entry = (window.WELLKNOWN_ABIS || []).find(x => x.key === wellknownPick.value);
+                wellknownPick.value = '';
+                if (!entry) return;
+                // a whole ABI is long: add it folded, its name and counts are enough
+                appendEntries([makeEntry(entry.name, JSON.stringify(entry.abi, null, 2), false)]);
+            });
+
+            document.getElementById('btn-cd-copy-merged').addEventListener('click', () => {
+                const seen = new Set();
+                const abi = [];
+                entries.forEach(e => e.parsed.members.forEach(m => {
+                    if (seen.has(m.key)) return;
+                    seen.add(m.key);
+                    abi.push(JSON.parse(m.frag.format('json')));
+                }));
+                copyText(JSON.stringify(abi, null, 2));
+            });
+
+            // --- Import / export ------------------------------------------------------
+            const ioDialog = document.getElementById('cd-io');
+            const ioOut = document.getElementById('cd-io-out');
+            const ioIn = document.getElementById('cd-io-in');
+            const ioError = document.getElementById('cd-io-error');
+
+            function exportEntries() {
+                return JSON.stringify(entries.filter(e => !isBlank(e)).map(e => {
+                    // a JSON source is embedded as JSON so the export stays readable
+                    let source = e.source;
+                    try {
+                        const json = JSON.parse(e.source);
+                        if (json && typeof json === 'object') source = json;
+                    } catch (x) { /* plain signatures stay text */ }
+                    return { name: e.name, source };
+                }), null, 2);
+            }
+
+            function importEntries(text) {
+                const raw = text.trim();
+                if (!raw) throw new Error('Nothing to append — paste an export or an ABI first.');
+                let json;
+                try { json = JSON.parse(raw); } catch (e) { json = undefined; }
+                const isEntry = o => !!o && typeof o === 'object' && !Array.isArray(o) && 'source' in o;
+
+                let list;
+                if (Array.isArray(json) && json.length && json.every(isEntry)) list = json;
+                else if (isEntry(json)) list = [json];
+                else list = [{ name: json && typeof json.contractName === 'string' ? json.contractName : '', source: raw }];
+
+                const made = list
+                    .map(o => makeEntry(
+                        typeof o.name === 'string' ? o.name : '',
+                        typeof o.source === 'string' ? o.source : JSON.stringify(o.source, null, 2),
+                        false))
+                    .filter(e => e.source.trim());
+                if (!made.length) throw new Error('Nothing to append — the pasted inputs are empty.');
+                const bad = made.find(e => !e.parsed.members.length);
+                if (bad) throw new Error((bad.name ? bad.name + ': ' : '') + bad.parsed.errors[0]);
+
+                // the same name over the same definitions is the same input, however its text is laid out
+                const identity = e => e.name.trim() + '\n' + e.parsed.members.map(m => m.key).sort().join('\n');
+                const have = new Set(entries.map(identity));
+                const fresh = made.filter(e => !have.has(identity(e)));
+                if (!fresh.length) throw new Error('Every pasted input is already present.');
+                return fresh;
+            }
+
+            document.getElementById('btn-cd-io').addEventListener('click', () => {
+                ioOut.value = exportEntries();
+                ioIn.value = '';
+                ioError.style.display = 'none';
+                ioDialog.showModal();
+            });
+            document.getElementById('btn-cd-io-close').addEventListener('click', () => ioDialog.close());
+            ioDialog.addEventListener('click', e => { if (e.target === ioDialog) ioDialog.close(); });
+            document.getElementById('btn-cd-io-copy').addEventListener('click', () => copyText(ioOut.value));
+            document.getElementById('btn-cd-io-append').addEventListener('click', () => {
+                try {
+                    appendEntries(importEntries(ioIn.value));
+                    ioDialog.close();
+                    window.showToast && window.showToast('Appended');
+                } catch (e) {
+                    ioError.textContent = errMsg(e);
+                    ioError.style.display = 'block';
                 }
-                return el;
+            });
+
+            // --- Results: shown beside the work, and kept in History ------------------
+            // entry: { id, time, op: 'encode'|'decode', type: 'function'|'event', sig,
+            //          blocks: [{ role: 'out'|'in', title, text, sel, src }] }
+            let logs = load(LOG_KEY, []);
+            if (!Array.isArray(logs)) logs = [];
+            const logOpen = new Set();   // history items opened by hand
+
+            function blockNode(block) {
+                const wrap = el('div', 'cd-block');
+                wrap.dataset.role = block.role;
+                const head = el('div', 'cd-block-head');
+                head.appendChild(el('span', 'cd-log-block-title', block.title));
+                if (block.src) head.appendChild(raw('span', 'cd-block-src', block.src));
+                head.appendChild(copyBtn(block.text));
+                wrap.appendChild(head);
+
+                const box = raw('div', 'cd-log-hex');
+                if (block.sel) {
+                    box.appendChild(el('span', 'cd-selector', block.text.slice(0, 2 + block.sel * 2)));
+                    box.appendChild(document.createTextNode(block.text.slice(2 + block.sel * 2)));
+                } else {
+                    box.innerHTML = highlight(block.text);   // everything but raw calldata is JSON
+                }
+                wrap.appendChild(box);
+                return wrap;
+            }
+
+            function titleParts(entry, withTime) {
+                const parts = [kindBadge(entry.type), code('span', 'cd-log-sig', entry.sig)];
+                if (withTime) {
+                    parts.push(el('span', 'cd-log-op', entry.op === 'decode' ? 'Decoded' : 'Encoded'));
+                    parts.push(raw('span', 'cd-log-time', entry.time));
+                }
+                return parts;
+            }
+
+            // What a tab shows right after the work: the output, nothing to open. The title
+            // is left out where the form above it already names the function.
+            function showResult(target, entry, withTitle) {
+                target.innerHTML = '';
+                if (withTitle) {
+                    const title = el('div', 'cd-res-title');
+                    titleParts(entry, false).forEach(p => title.appendChild(p));
+                    target.appendChild(title);
+                }
+                entry.blocks.filter(b => b.role === 'out').forEach(b => target.appendChild(blockNode(b)));
             }
 
             function renderLogs() {
                 logEl.innerHTML = '';
                 logEmpty.style.display = logs.length ? 'none' : 'block';
+                document.getElementById('cd-log-count').textContent = logs.length ? String(logs.length) : '';
                 logs.forEach(entry => {
-                    const item = document.createElement('div');
-                    item.className = 'cd-log-item';
+                    const item = el('div', 'cd-log-item' + (logOpen.has(entry.id) ? ' open' : ''));
+                    const head = el('button', 'cd-log-head');
+                    head.type = 'button';
+                    head.setAttribute('aria-expanded', String(logOpen.has(entry.id)));
+                    head.appendChild(el('span', 'cd-chev'));
+                    titleParts(entry, true).forEach(p => head.appendChild(p));
 
-                    const head = document.createElement('div');
-                    head.className = 'cd-log-head';
-                    const sig = document.createElement('span');
-                    sig.className = 'cd-log-sig';
-                    sig.textContent = entry.sig;
-                    const time = document.createElement('span');
-                    time.className = 'cd-log-time';
-                    time.textContent = entry.time;
-                    head.appendChild(sig);
-                    head.appendChild(time);
+                    const body = el('div', 'cd-log-body');
+                    (entry.blocks || []).forEach(b => body.appendChild(blockNode(b)));
+
+                    head.addEventListener('click', () => {
+                        const open = !logOpen.has(entry.id);
+                        if (open) logOpen.add(entry.id); else logOpen.delete(entry.id);
+                        item.classList.toggle('open', open);
+                        head.setAttribute('aria-expanded', String(open));
+                    });
                     item.appendChild(head);
-
-                    const args = document.createElement('div');
-                    args.className = 'cd-log-args';
-                    args.textContent = entry.args && entry.args.length ? 'args: ' + entry.args.join(' · ') : 'no arguments';
-                    item.appendChild(args);
-
-                    if (entry.calldata) {
-                        const t = document.createElement('div');
-                        t.className = 'cd-log-block-title';
-                        t.textContent = 'Function calldata';
-                        item.appendChild(t);
-                        const row = document.createElement('div');
-                        row.className = 'cd-log-data';
-                        row.appendChild(hexBlock(entry.calldata, 4));
-                        row.appendChild(copyBtn(entry.calldata));
-                        item.appendChild(row);
-                    }
-
-                    if (entry.event) {
-                        const t = document.createElement('div');
-                        t.className = 'cd-log-block-title';
-                        t.textContent = 'Event log (topics + data)';
-                        item.appendChild(t);
-                        const row = document.createElement('div');
-                        row.className = 'cd-log-data';
-                        const json = JSON.stringify(entry.event, null, 2);
-                        row.appendChild(hexBlock(json, 0));
-                        row.appendChild(copyBtn(json, 'Copy'));
-                        item.appendChild(row);
-                    }
-
-                    if (entry.decoded) {
-                        if (entry.input) {
-                            const t = document.createElement('div');
-                            t.className = 'cd-log-block-title';
-                            t.textContent = entry.decoded.type === 'event' ? 'Input log (topics + data)' : 'Input calldata';
-                            item.appendChild(t);
-                            const row = document.createElement('div');
-                            row.className = 'cd-log-data';
-                            row.appendChild(hexBlock(entry.input, entry.decoded.type === 'event' ? 0 : 4));
-                            row.appendChild(copyBtn(entry.input));
-                            item.appendChild(row);
-                        }
-                        const t = document.createElement('div');
-                        t.className = 'cd-log-block-title';
-                        t.textContent = entry.decoded.type === 'event' ? 'Decoded event log' : 'Decoded function call';
-                        item.appendChild(t);
-                        const row = document.createElement('div');
-                        row.className = 'cd-log-data';
-                        const json = JSON.stringify(entry.decoded, null, 2);
-                        row.appendChild(hexBlock(json, 0));
-                        row.appendChild(copyBtn(json, 'Copy'));
-                        item.appendChild(row);
-                    }
-
+                    item.appendChild(body);
                     logEl.appendChild(item);
                 });
             }
 
             function pushLog(entry) {
-                logs.unshift(Object.assign({ time: new Date().toLocaleTimeString() }, entry));
+                const full = Object.assign({ id: newId(), time: new Date().toLocaleTimeString() }, entry);
+                logs.unshift(full);
                 if (logs.length > MAX_LOG) logs.length = MAX_LOG;
-                saveLogs();
+                save(LOG_KEY, logs);
                 renderLogs();
-            }
-
-            function addLog(sig, argSummaries, calldata, event) {
-                pushLog({ sig, args: argSummaries, calldata, event });
+                return full;
             }
 
             document.getElementById('btn-cd-clear-log').addEventListener('click', () => {
                 logs = [];
-                saveLogs();
+                logOpen.clear();
+                save(LOG_KEY, logs);
                 renderLogs();
             });
 
-            // --- Members list --------------------------------------------------------
-            function memberKey(m) { return m.kind + ' ' + m.frag.format('sighash'); }
-
-            function setMembers(next) {
-                members = next;
-                // drop stale expansion/arg state
-                const valid = new Set(members.map(memberKey));
-                [...openKeys].forEach(k => { if (!valid.has(k)) openKeys.delete(k); });
-                [...savedArgs.keys()].forEach(k => { if (!valid.has(k.split('#')[0])) savedArgs.delete(k); });
-                renderMembers();
-                membersCard.style.display = members.length ? 'block' : 'none';
-                decodeCard.style.display = members.length ? 'block' : 'none';
-            }
-
+            // --- Encode: the list on the left, the selected member on the right ---------
             function placeholderFor(type) {
                 if (type.endsWith(']')) return 'JSON array, e.g. ["0x…", "0x…"]';
                 if (type.startsWith('tuple')) return 'JSON array matching the tuple, e.g. ["0x…", 1000]';
@@ -617,254 +1058,212 @@
                 return type;
             }
 
-            function memberBody(m) {
-                const key = memberKey(m);
-                const body = document.createElement('div');
-                body.className = 'cd-member-body';
+            // The fragment as a one-entry JSON ABI, ready to paste wherever an ABI is expected.
+            function fragmentAbi(frag) {
+                return JSON.stringify([JSON.parse(frag.format('json'))], null, 2);
+            }
+
+            function memberForm(e, m) {
+                const id = memberId(e, m);
+                const form = el('div', 'cd-form');
+
+                const title = el('div', 'cd-form-title');
+                title.appendChild(kindBadge(m.kind));
+                title.appendChild(code('span', null, m.frag.format('sighash')));
+                title.appendChild(raw('span', 'cd-form-src', entryLabel(e)));
+                form.appendChild(title);
 
                 const metaRows = [['Canonical', m.frag.format('sighash')]];
                 if (m.kind === 'function') metaRows.push(['Selector', m.frag.selector]);
                 else metaRows.push(['Topic0', m.frag.topicHash]);
                 metaRows.forEach(([k, v]) => {
-                    const row = document.createElement('div');
-                    row.className = 'cd-member-meta';
-                    const kEl = document.createElement('span');
-                    kEl.className = 'k';
-                    kEl.textContent = k;
-                    const vEl = document.createElement('span');
-                    vEl.className = 'v';
-                    vEl.textContent = v;
-                    row.appendChild(kEl);
-                    row.appendChild(vEl);
+                    const row = el('div', 'cd-member-meta');
+                    row.appendChild(el('span', 'k', k));
+                    row.appendChild(raw('span', 'v', v));
                     row.appendChild(copyBtn(v));
-                    body.appendChild(row);
+                    if (k === 'Canonical') row.appendChild(copyBtn(fragmentAbi(m.frag), 'Copy ABI'));
+                    form.appendChild(row);
                 });
 
+                const typed = savedArgs.get(id) || [];
+                savedArgs.set(id, typed);
                 const fields = [];
                 m.frag.inputs.forEach((input, i) => {
-                    const group = document.createElement('div');
-                    group.className = 'field-group';
-
-                    const label = document.createElement('div');
-                    label.className = 'cd-arg-label';
-                    const name = document.createElement('label');
-                    name.textContent = input.name || 'arg' + i;
+                    const group = el('div', 'field-group');
+                    const label = raw('div', 'cd-arg-label');
+                    const name = el('label', null, input.name || 'arg' + i);
                     name.style.margin = '0';
-                    const type = document.createElement('span');
-                    type.className = 'cd-arg-type';
-                    type.textContent = input.type;
                     label.appendChild(name);
-                    label.appendChild(type);
-                    if (input.indexed) {
-                        const ix = document.createElement('span');
-                        ix.className = 'cd-arg-indexed';
-                        ix.textContent = 'indexed';
-                        label.appendChild(ix);
-                    }
+                    label.appendChild(el('span', 'cd-arg-type', input.type));
+                    if (input.indexed) label.appendChild(el('span', 'cd-arg-indexed', 'indexed'));
 
-                    const field = document.createElement('input');
+                    const field = el('input', 'mono');
                     field.type = 'text';
-                    field.className = 'mono';
                     field.dataset.type = input.type;
                     field.placeholder = placeholderFor(input.type);
-                    field.value = savedArgs.get(key + '#' + i) || '';
-                    field.addEventListener('input', () => savedArgs.set(key + '#' + i, field.value));
-                    field.addEventListener('keydown', e => { if (e.key === 'Enter') doEncode(); });
+                    field.value = typed[i] || '';
+                    field.addEventListener('input', () => { typed[i] = field.value; });
+                    field.addEventListener('keydown', ev => { if (ev.key === 'Enter') doEncode(); });
                     fields.push(field);
 
                     group.appendChild(label);
                     group.appendChild(field);
-                    body.appendChild(group);
+                    form.appendChild(group);
                 });
 
-                const err = document.createElement('div');
-                err.className = 'cd-error';
+                const err = el('div', 'cd-error');
                 err.style.display = 'none';
-                body.appendChild(err);
+                form.appendChild(err);
 
-                const btnRow = document.createElement('div');
-                btnRow.className = 'flex-row gap-1';
-                const btn = document.createElement('button');
-                btn.className = 'btn btn-primary btn-small';
+                const btnRow = el('div', 'flex-row gap-1');
+                const btn = el('button', 'btn btn-primary', m.kind === 'function' ? 'Encode calldata' : 'Encode event log');
+                btn.type = 'button';
                 btn.style.marginLeft = 'auto';
-                btn.textContent = m.kind === 'function' ? 'Encode calldata' : 'Encode event log';
                 btn.addEventListener('click', doEncode);
                 btnRow.appendChild(btn);
-                body.appendChild(btnRow);
+                form.appendChild(btnRow);
 
                 function doEncode() {
                     err.style.display = 'none';
-                    const summaries = [];
-                    let values;
                     try {
-                        values = m.frag.inputs.map((input, i) => {
+                        const named = {};
+                        const values = m.frag.inputs.map((input, i) => {
                             const label = input.name || 'arg' + i;
-                            const val = coerceValue(input.type, fields[i].value, label);
-                            summaries.push(label + '=' + fields[i].value.trim());
-                            return val;
+                            const value = coerceValue(input.type, fields[i].value, label);
+                            named[label] = value;
+                            return value;
                         });
+                        const iface = new ethers.Interface([m.frag]);
+                        const blocks = [];
                         if (m.kind === 'function') {
-                            const data = new ethers.Interface([m.frag]).encodeFunctionData(m.frag, values);
-                            addLog(m.frag.format('sighash'), summaries, data, null);
+                            blocks.push({ role: 'out', title: 'Function calldata', text: iface.encodeFunctionData(m.frag, values), sel: 4 });
                         } else {
-                            const enc = new ethers.Interface([m.frag]).encodeEventLog(m.frag, values);
-                            addLog(m.frag.format('sighash'), summaries, null, { topics: enc.topics, data: enc.data });
+                            const enc = iface.encodeEventLog(m.frag, values);
+                            blocks.push({ role: 'out', title: 'Event log (topics + data)', text: JSON.stringify({ topics: enc.topics, data: enc.data }, null, 2) });
                         }
-                    } catch (e) {
-                        err.textContent = (e && e.shortMessage) || (e && e.message) || String(e);
+                        if (values.length) blocks.push({ role: 'in', title: 'Arguments', text: JSON.stringify(named, null, 2) });
+                        showResult(encResult, pushLog({ op: 'encode', type: m.kind, sig: m.frag.format('sighash'), blocks }), false);
+                    } catch (x) {
+                        encResult.innerHTML = '';
+                        err.textContent = errMsg(x);
                         err.style.display = 'block';
                     }
                 }
 
-                return body;
+                return form;
+            }
+
+            function renderEncodePane() {
+                encForm.innerHTML = '';
+                encResult.innerHTML = '';
+                encEmpty.style.display = selected ? 'none' : '';
+                if (selected) encForm.appendChild(memberForm(selected.e, selected.m));
+            }
+
+            function select(e, m) {
+                selected = { e, m };
+                const id = memberId(e, m);
+                groupsEl.querySelectorAll('.cd-member').forEach(n => n.classList.toggle('selected', n.dataset.member === id));
+                renderEncodePane();
+                // stacked layout: the form sits below the list, so go to it
+                if (getComputedStyle(encPane).position !== 'sticky') encPane.scrollIntoView({ block: 'start', behavior: 'smooth' });
+                const first = encForm.querySelector('input');
+                if (first) first.focus({ preventScroll: true });
+            }
+
+            function memberNode(e, m) {
+                const id = memberId(e, m);
+                const hash = m.kind === 'function' ? m.frag.selector : m.frag.topicHash;
+                const node = raw('button', 'cd-member');
+                node.type = 'button';
+                node.dataset.member = id;
+                node.dataset.search = (m.key + ' ' + m.frag.format('sighash') + ' ' + hash).toLowerCase();
+                node.appendChild(kindBadge(m.kind));
+                node.appendChild(code('span', 'cd-member-sig', m.frag.format('sighash')));
+                node.appendChild(el('span', 'cd-member-hash', m.kind === 'function' ? hash : hash.slice(0, 10) + '…'));
+                node.addEventListener('click', () => select(e, m));
+                return node;
             }
 
             function renderMembers() {
-                membersEl.innerHTML = '';
-                members.forEach(m => {
-                    const key = memberKey(m);
-                    const wrap = document.createElement('div');
-                    wrap.className = 'cd-member' + (openKeys.has(key) ? ' open' : '');
-                    wrap.dataset.search = (m.kind + ' ' + m.frag.format('sighash')).toLowerCase();
+                // the selected member follows its definition through edits; it goes when the definition does
+                if (selected) {
+                    const e = entries.find(x => x === selected.e);
+                    const m = e && e.parsed.members.find(x => x.key === selected.m.key);
+                    const stale = !m;
+                    selected = m ? { e, m } : null;
+                    if (stale) renderEncodePane();
+                }
+                const selectedId = selected ? memberId(selected.e, selected.m) : null;
 
-                    const head = document.createElement('button');
+                groupsEl.innerHTML = '';
+                const listed = entries.filter(e => e.parsed.members.length);
+                listed.forEach(e => {
+                    const group = el('div', 'cd-group' + (e.group ? ' open' : ''));
+                    group.dataset.entry = e.id;
+
+                    const head = raw('button', 'cd-group-head');
                     head.type = 'button';
-                    head.className = 'cd-member-head';
-                    const kind = document.createElement('span');
-                    kind.className = 'cd-member-kind ' + (m.kind === 'function' ? 'fn' : 'ev');
-                    kind.textContent = m.kind === 'function' ? 'fn' : 'event';
-                    const sig = document.createElement('span');
-                    sig.className = 'cd-member-sig';
-                    sig.textContent = m.frag.format('sighash');
-                    const hash = document.createElement('span');
-                    hash.className = 'cd-member-hash';
-                    hash.textContent = m.kind === 'function' ? m.frag.selector : m.frag.topicHash.slice(0, 10) + '…';
-                    head.appendChild(kind);
-                    head.appendChild(sig);
-                    head.appendChild(hash);
-                    wrap.appendChild(head);
-
-                    let body = null;
-                    if (openKeys.has(key)) {
-                        body = memberBody(m);
-                        wrap.appendChild(body);
-                    }
-
+                    head.setAttribute('aria-expanded', String(e.group));
+                    head.appendChild(el('span', 'cd-chev'));
+                    head.appendChild(el('span', 'cd-group-name', entryLabel(e)));
+                    head.appendChild(el('span', 'cd-group-count', countText(e.parsed.members)));
                     head.addEventListener('click', () => {
-                        if (openKeys.has(key)) {
-                            openKeys.delete(key);
-                            wrap.classList.remove('open');
-                            if (body) { body.remove(); body = null; }
-                        } else {
-                            openKeys.add(key);
-                            wrap.classList.add('open');
-                            body = memberBody(m);
-                            wrap.appendChild(body);
-                        }
+                        e.group = !e.group;
+                        group.classList.toggle('open', e.group);
+                        head.setAttribute('aria-expanded', String(e.group));
+                        saveEntries();
+                        updateFoldAll();
                     });
 
-                    membersEl.appendChild(wrap);
+                    const list = el('div', 'cd-members');
+                    e.parsed.members.forEach(m => {
+                        const node = memberNode(e, m);
+                        if (node.dataset.member === selectedId) node.classList.add('selected');
+                        list.appendChild(node);
+                    });
+
+                    group.appendChild(head);
+                    group.appendChild(list);
+                    groupsEl.appendChild(group);
                 });
+
+                const all = listed.flatMap(e => e.parsed.members);
+                document.getElementById('cd-members-count').textContent = countText(all);
+                membersNone.style.display = all.length ? 'none' : 'block';
+                updateFoldAll();
                 applyMemberFilter();
             }
 
             function applyMemberFilter() {
                 const q = memberFilter.value.trim().toLowerCase();
-                let visible = 0;
-                membersEl.querySelectorAll('.cd-member').forEach(el => {
-                    const hit = !q || el.dataset.search.includes(q);
-                    el.style.display = hit ? '' : 'none';
-                    if (hit) visible++;
+                groupsEl.classList.toggle('filtering', !!q);   // a match shows even inside a folded group
+                let visible = 0, total = 0;
+                groupsEl.querySelectorAll('.cd-group').forEach(group => {
+                    let hits = 0;
+                    group.querySelectorAll('.cd-member').forEach(node => {
+                        const hit = !q || node.dataset.search.includes(q);
+                        node.style.display = hit ? '' : 'none';
+                        total++;
+                        if (hit) hits++;
+                    });
+                    group.style.display = hits ? '' : 'none';
+                    visible += hits;
                 });
-                membersEmpty.style.display = (members.length && !visible) ? 'block' : 'none';
+                membersEmpty.style.display = (total && !visible) ? 'block' : 'none';
             }
             memberFilter.addEventListener('input', applyMemberFilter);
 
-            // --- Signature parsing ------------------------------------------------------
-            function parseSignature() {
-                abiIface = null;
-                const rawInput = sigInput.value.trim().replace(/;$/, '');
-                if (!rawInput) { sigError.style.display = 'none'; setMembers([]); return; }
-
-                let hint = null;
-                let raw = rawInput;
-                if (/^function\s+/.test(raw)) { hint = 'function'; raw = raw.replace(/^function\s+/, ''); }
-                else if (/^event\s+/.test(raw)) { hint = 'event'; raw = raw.replace(/^event\s+/, ''); }
-
-                const next = [];
-                let fErr = null, eErr = null;
-                if (hint !== 'event') {
-                    try { next.push({ kind: 'function', frag: ethers.FunctionFragment.from('function ' + raw) }); }
-                    catch (e) { fErr = e; }
-                }
-                if (hint !== 'function') {
-                    try { next.push({ kind: 'event', frag: ethers.EventFragment.from('event ' + raw) }); }
-                    catch (e) { eErr = e; }
-                }
-
-                if (!next.length) {
-                    const err = fErr || eErr;
-                    sigError.textContent = 'Cannot parse signature: ' + ((err && err.shortMessage) || (err && err.message) || err);
-                    sigError.style.display = 'block';
-                    setMembers([]);
-                    return;
-                }
-                sigError.style.display = 'none';
-                setMembers(next);
+            const anyGroupOpen = () => entries.some(e => e.parsed.members.length && e.group);
+            function updateFoldAll() {
+                foldAllBtn.textContent = anyGroupOpen() ? 'Collapse all' : 'Expand all';
             }
-            sigInput.addEventListener('input', parseSignature);
-
-            // --- ABI parsing ----------------------------------------------------------
-            function parseAbi() {
-                syncHighlight();
-                abiIface = null;
-                const raw = abiInput.value.trim();
-                if (!raw) { sigError.style.display = 'none'; setMembers([]); return; }
-
-                let abi;
-                try { abi = JSON.parse(raw); }
-                catch (e) {
-                    // maybe human-readable lines without brackets
-                    abi = raw.split('\n').map(s => s.trim().replace(/,$/, '').replace(/^"|"$/g, '')).filter(Boolean);
-                }
-                try {
-                    abiIface = new ethers.Interface(Array.isArray(abi) ? abi : [abi]);
-                } catch (e) {
-                    sigError.textContent = 'Cannot parse ABI: ' + ((e && e.shortMessage) || (e && e.message) || e);
-                    sigError.style.display = 'block';
-                    setMembers([]);
-                    return;
-                }
-
-                const next = abiIface.fragments
-                    .filter(f => f.type === 'function' || f.type === 'event')
-                    .map(f => ({ kind: f.type, frag: f }));
-                if (!next.length) {
-                    sigError.textContent = 'No functions or events found in this ABI.';
-                    sigError.style.display = 'block';
-                    setMembers([]);
-                    return;
-                }
-                sigError.style.display = 'none';
-                setMembers(next);
-            }
-            abiInput.addEventListener('input', parseAbi);
-
-            // --- Well-known ABI picker --------------------------------------------
-            (window.WELLKNOWN_ABIS || []).forEach(entry => {
-                const opt = document.createElement('option');
-                opt.value = entry.key;
-                opt.textContent = entry.name;
-                wellknownPick.appendChild(opt);
+            foldAllBtn.addEventListener('click', () => {
+                const open = !anyGroupOpen();
+                entries.forEach(e => { e.group = open; });
+                saveEntries();
+                renderMembers();
             });
-            wellknownPick.addEventListener('change', () => {
-                const entry = (window.WELLKNOWN_ABIS || []).find(e => e.key === wellknownPick.value);
-                if (!entry) return; // "Custom" — keep whatever is pasted
-                abiInput.value = JSON.stringify(entry.abi, null, '\t');
-                parseAbi();
-            });
-            // Editing the textarea by hand means it's custom now.
-            abiInput.addEventListener('input', () => { wellknownPick.value = ''; });
 
             // --- Value coercion ------------------------------------------------------
             function coerceValue(type, raw, label) {
@@ -924,112 +1323,132 @@
                 return list.length ? list : null;
             }
 
-            function membersOfKind(kind) {
-                return members.filter(m => m.kind === kind);
+            // Every distinct definition of one kind across all inputs. The same definition
+            // repeated in several inputs is one variant; definitions that share a selector
+            // or topic0 but name or index their arguments differently stay separate.
+            function variantsOf(kind) {
+                const map = new Map();
+                entries.forEach(e => e.parsed.members.forEach(m => {
+                    if (m.kind !== kind) return;
+                    let v = map.get(m.variant);
+                    if (!v) { v = { frag: m.frag, sources: [] }; map.set(m.variant, v); }
+                    const label = entryLabel(e);
+                    if (!v.sources.includes(label)) v.sources.push(label);
+                }));
+                return [...map.values()];
+            }
+
+            function decodeWith(hits, run) {
+                const results = [];
+                let firstErr = null;
+                hits.forEach(v => {
+                    try { results.push({ result: run(v.frag), src: v.sources.join(', ') }); }
+                    catch (e) { firstErr = firstErr || e; }
+                });
+                if (!results.length) throw firstErr;
+                return results;
             }
 
             function decode() {
                 decodeError.style.display = 'none';
                 decodeNote.style.display = 'none';
-                decodedGroup.style.display = 'none';
+                decResult.innerHTML = '';
+                decEmpty.style.display = '';
 
                 try {
                     const data = normalizeHex(decData.value, 'Calldata / event data');
                     const topics = parseTopics(decTopics.value);
 
-                    let result, logInput;
+                    let results, note, input;
                     if (topics) {
                         // ---- event log decode ----
-                        const evs = membersOfKind('event');
-                        if (!evs.length) throw new Error('No event definition — provide an event signature or an ABI containing this event.');
+                        const evs = variantsOf('event');
+                        if (!evs.length) throw new Error('No event definition — add an event signature or an ABI containing this event in the ABI tab.');
 
-                        let frag = null;
-                        let note = '';
-                        if (abiIface) {
-                            try { frag = abiIface.getEvent(topics[0]); } catch (e) { frag = null; }
-                        }
-                        if (!frag) {
-                            const hit = evs.find(m => m.frag.topicHash === topics[0]);
-                            if (hit) frag = hit.frag;
-                        }
+                        let hits = evs.filter(v => !v.frag.anonymous && v.frag.topicHash === topics[0]);
                         let logTopics = topics;
-                        if (frag) {
-                            note = 'Matched event ' + frag.format('sighash') + ' by topic0 ' + topics[0].slice(0, 12) + '….';
+                        if (hits.length > 1) {
+                            // same topic0, different indexed flags: the topic count tells them apart
+                            const fit = hits.filter(v => v.frag.inputs.filter(i => i.indexed).length === topics.length - 1);
+                            if (fit.length) hits = fit;
+                        }
+                        if (hits.length) {
+                            note = 'Matched event ' + hits[0].frag.format('sighash') + ' by topic0 ' + topics[0].slice(0, 12) + '….';
                         } else if (evs.length === 1) {
-                            frag = evs[0].frag;
+                            const frag = evs[0].frag;
+                            hits = evs;
                             note = 'Warning: topic0 ' + topics[0].slice(0, 12) + '… does not match ' + frag.format('sighash')
                                 + ' (' + frag.topicHash.slice(0, 12) + '…). Decoding the remaining topics and data as its arguments anyway.';
                             logTopics = [frag.topicHash, ...topics.slice(1)];
                         } else {
                             throw new Error('topic0 ' + topics[0] + ' does not match any of the ' + evs.length
-                                + ' events defined above. Check the ABI, or paste only the event you meant.');
+                                + ' events in the ABI tab. Check the ABI, or keep only the event you meant.');
                         }
-                        const decoded = new ethers.Interface([frag]).decodeEventLog(frag, data, logTopics);
-                        result = { type: 'event', name: frag.name, signature: frag.format('sighash'), topic0: frag.topicHash, args: namedArgs(frag, decoded) };
-                        logInput = JSON.stringify({ topics, data }, null, 2);
-                        if (note) { decodeNote.textContent = note; decodeNote.style.display = 'block'; }
+                        results = decodeWith(hits, frag => {
+                            const decoded = new ethers.Interface([frag]).decodeEventLog(frag, data, logTopics);
+                            return { type: 'event', signature: frag.format('sighash'), args: namedArgs(frag, decoded) };
+                        });
+                        input = { title: 'Input log (topics + data)', text: JSON.stringify({ topics, data }, null, 2) };
                     } else {
                         // ---- function calldata decode ----
                         if (data === '0x') throw new Error('Paste the calldata to decode.');
                         if (data.length < 10) throw new Error('Calldata must start with a 4-byte function selector.');
-                        const fns = membersOfKind('function');
-                        if (!fns.length) throw new Error('No function definition — provide a function signature or an ABI containing this function.');
+                        const fns = variantsOf('function');
+                        if (!fns.length) throw new Error('No function definition — add a function signature or an ABI containing this function in the ABI tab.');
 
                         const selector = data.slice(0, 10);
-                        let frag = null;
-                        let note = '';
-                        if (abiIface) {
-                            try { frag = abiIface.getFunction(selector); } catch (e) { frag = null; }
-                        }
-                        if (!frag) {
-                            const hit = fns.find(m => m.frag.selector === selector);
-                            if (hit) frag = hit.frag;
-                        }
+                        let hits = fns.filter(v => v.frag.selector === selector);
                         let payload = data;
-                        if (frag) {
-                            note = 'Matched function ' + frag.format('sighash') + ' by selector ' + selector + '.';
+                        if (hits.length) {
+                            note = 'Matched function ' + hits[0].frag.format('sighash') + ' by selector ' + selector + '.';
                         } else if (fns.length === 1) {
-                            frag = fns[0].frag;
+                            const frag = fns[0].frag;
+                            hits = fns;
                             note = 'Warning: selector ' + selector + ' does not match ' + frag.format('sighash')
                                 + ' (' + frag.selector + '). Decoding the remaining bytes as its arguments anyway.';
                             payload = frag.selector + data.slice(10);
                         } else {
                             throw new Error('Selector ' + selector + ' does not match any of the ' + fns.length
-                                + ' functions defined above. Check the ABI, or paste only the function you meant.');
+                                + ' functions in the ABI tab. Check the ABI, or keep only the function you meant.');
                         }
-                        const decoded = new ethers.Interface([frag]).decodeFunctionData(frag, payload);
-                        result = { type: 'function', name: frag.name, signature: frag.format('sighash'), selector: frag.selector, args: namedArgs(frag, decoded) };
-                        logInput = data;
-                        if (note) { decodeNote.textContent = note; decodeNote.style.display = 'block'; }
+                        results = decodeWith(hits, frag => {
+                            const decoded = new ethers.Interface([frag]).decodeFunctionData(frag, payload);
+                            return { type: 'function', signature: frag.format('sighash'), args: namedArgs(frag, decoded) };
+                        });
+                        input = { title: 'Input calldata', text: data, sel: 4 };
                     }
 
-                    decodedEl.textContent = JSON.stringify(result, null, 2);
-                    decodedGroup.style.display = '';
-                    pushLog({
-                        sig: result.signature,
-                        args: Object.entries(result.args).map(([k, v]) =>
-                            k + '=' + (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v))),
-                        decoded: result,
-                        input: logInput
-                    });
+                    if (results.length > 1) {
+                        note += ' ' + results.length + ' definitions fit and differ in argument names or indexed flags — each is decoded.';
+                    }
+                    decodeNote.textContent = note;
+                    decodeNote.style.display = 'block';
+
+                    const first = results[0].result;
+                    decEmpty.style.display = 'none';
+                    showResult(decResult, pushLog({
+                        op: 'decode',
+                        type: first.type,
+                        sig: first.signature,
+                        blocks: results.map(r => ({
+                            role: 'out',
+                            title: first.type === 'event' ? 'Decoded event log' : 'Decoded function call',
+                            text: JSON.stringify(r.result.args, null, 2),
+                            src: r.src,
+                        })).concat([Object.assign({ role: 'in' }, input)]),
+                    }), true);
                 } catch (e) {
-                    decodeError.textContent = 'Decoding failed: ' + ((e && e.shortMessage) || (e && e.message) || e);
+                    decodeError.textContent = 'Decoding failed: ' + errMsg(e);
                     decodeError.style.display = 'block';
                 }
             }
 
             document.getElementById('btn-cd-decode').addEventListener('click', decode);
-            document.getElementById('btn-cd-copy-decoded').addEventListener('click', async () => {
-                try {
-                    await navigator.clipboard.writeText(decodedEl.textContent);
-                    window.showToast && window.showToast('Copied to clipboard');
-                } catch (e) {
-                    window.showToast && window.showToast('Copy failed', true);
-                }
-            });
 
-            syncHighlight();
+            commitEntries();
+            renderEncodePane();
             renderLogs();
+            setTab(ui.tab);
         });
     </script>
 </body>
