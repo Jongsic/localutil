@@ -91,6 +91,83 @@ test('seed mode: derives live from a valid phrase and follows its word count', a
     assert.equal(await activeWords(), '24');
 });
 
+test('seed mode: points out likely typos and replaces them only on click', async () => {
+    const { page } = env;
+    await env.goto('hd-wallet.html');
+    const value = () => page.$eval('#hd-mnemonic', e => e.value);
+    const rows = () => page.$$eval('#hd-typos .hd-typo-row', r => r.map(e => ({
+        word: e.querySelector('.hd-typo-word').textContent,
+        suggestions: [...e.querySelectorAll('button')].map(b => b.textContent),
+    })));
+
+    // A word on its way to a listed one stays quiet until it is finished.
+    await page.click('#hd-mnemonic');
+    await page.keyboard.type('aban');
+    assert.deepEqual(await rows(), []);
+    await page.keyboard.type(' ');
+    assert.deepEqual(await rows(), [{ word: '#1 aban →', suggestions: ['abandon'] }]);
+
+    // Missing letter and swapped letters; the phrase is left as typed.
+    const typed = TEST_MNEMONIC.replace('abandon', 'abandn').replace(/about$/, 'abuot');
+    await page.fill('#hd-mnemonic', typed);
+    const found = await rows();
+    assert.deepEqual(found.map(r => r.word), ['#1 abandn →', '#12 abuot →']);
+    assert.equal(found[0].suggestions[0], 'abandon');
+    assert.equal(found[1].suggestions[0], 'about');
+    assert.equal(await value(), typed);
+
+    // Each click fixes its own word; the last one completes the phrase.
+    await page.click('#hd-typos .hd-typo-row:nth-of-type(2) button');
+    assert.equal(await value(), typed.replace('abandn', 'abandon'));
+    assert.equal((await rows()).length, 1);
+    await page.click('#hd-typos button');
+    assert.equal(await value(), TEST_MNEMONIC);
+    assert.equal(await page.$eval('#hd-typos', e => e.style.display), 'none');
+    await page.waitForSelector('#hd-summary .card');
+
+    // Words that resemble nothing on the list are not questioned.
+    await page.fill('#hd-mnemonic', 'zzzzzz 1234 ');
+    assert.deepEqual(await rows(), []);
+
+    // An unlisted phrase still derives with its suggestions left alone.
+    await page.fill('#hd-mnemonic', typed);
+    await page.click('#btn-hd-generate');
+    await page.waitForSelector('#hd-summary .card');
+    assert.equal(await value(), typed);
+    assert.equal((await rows()).length, 2);
+});
+
+test('seed mode: the warning names what is wrong with the phrase', async () => {
+    const { page } = env;
+    await env.goto('hd-wallet.html');
+    const warning = async (phrase) => {
+        await page.fill('#hd-mnemonic', phrase);
+        await page.click('#btn-hd-generate');
+        await page.waitForSelector('#hd-summary .card');
+        return page.$eval('#hd-warn', e => e.style.display === 'none' ? '' : e.textContent);
+    };
+    const UNLISTED = /Not on the English BIP39 word list/;
+    const COUNT = /Words entered: (\d+)/;
+    const CHECKSUM = /checksum does not match/;
+
+    const checksum = await warning(TEST_MNEMONIC.replace(/about$/, 'abandon'));
+    assert.match(checksum, CHECKSUM);
+    assert.doesNotMatch(checksum, UNLISTED);
+    assert.doesNotMatch(checksum, COUNT);
+
+    const count = await warning(TEST_MNEMONIC.replace(/ about$/, ''));
+    assert.equal(count.match(COUNT)?.[1], '11');
+    assert.doesNotMatch(count, UNLISTED);
+    assert.doesNotMatch(count, CHECKSUM);
+
+    const unlisted = await warning(TEST_MNEMONIC.replace(/about$/, 'abuot'));
+    assert.match(unlisted, /word list: #12 abuot/);
+    assert.doesNotMatch(unlisted, COUNT);
+    assert.doesNotMatch(unlisted, CHECKSUM);
+
+    assert.equal(await warning(TEST_MNEMONIC), '');
+});
+
 test('hex mode: derives live from messy input, no button needed', async () => {
     await env.goto('hd-wallet.html');
     await env.page.click('#hd-mode button[data-mode="hex"]');

@@ -115,6 +115,11 @@
             background: color-mix(in srgb, var(--primary) 8%, transparent);
         }
 
+        /* Typo suggestions under the mnemonic field */
+        .hd-typos { margin-top: 8px; }
+        .hd-typo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+        .hd-typo-word { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; }
+
         /* Summary key/value rows */
         .hd-kv {
             display: flex;
@@ -312,6 +317,7 @@
                                     <label for="hd-mnemonic">Mnemonic words</label>
                                     <textarea id="hd-mnemonic" rows="2"
                                         placeholder="e.g. abandon abandon abandon … about"></textarea>
+                                    <div id="hd-typos" class="hd-callout info hd-typos" aria-live="polite" style="display:none;"></div>
                                     <div class="field-hint">Space-separated words. A valid BIP39 phrase derives as you type. Any other phrase still derives keys (with a warning) once you leave the field or press Create root key.</div>
                                     <div class="hd-preset-row" id="hd-word-presets">
                                         <button id="btn-hd-random" class="btn btn-small" type="button" title="Generates a fresh BIP39 phrase with your browser's cryptographic RNG (crypto.getRandomValues)">🎲 Generate mnemonic</button>
@@ -1262,15 +1268,47 @@
                 catch (e) { return false; }
             }
 
+            // Say which BIP39 rule the phrase breaks. Each sentence is its own
+            // element so it is translated apart from the values around it.
+            function warnInvalidPhrase(phrase) {
+                const words = phrase.split(' ');
+                const unlisted = words.flatMap((w, i) =>
+                    bip39Set.has(w.toLowerCase()) ? [] : ['#' + (i + 1) + ' ' + w]);
+                const badCount = ![12, 15, 18, 21, 24].includes(words.length);
+
+                showWarn('⚠ This is not a valid BIP39 mnemonic.');
+                const addLine = (text, value) => {
+                    const line = document.createElement('div');
+                    const label = document.createElement('span');
+                    label.textContent = text;
+                    line.appendChild(label);
+                    if (value) {
+                        const val = document.createElement('span');
+                        val.setAttribute('data-i18n-skip', '');
+                        val.style.overflowWrap = 'anywhere';
+                        val.textContent = ' ' + value;
+                        line.appendChild(val);
+                    }
+                    warnEl.appendChild(line);
+                };
+                if (unlisted.length) addLine('Not on the English BIP39 word list:', unlisted.join(', '));
+                if (badCount) addLine('A BIP39 phrase has 12, 15, 18, 21 or 24 words. Words entered:', String(words.length));
+                if (!unlisted.length && !badCount) {
+                    addLine('Every word is on the list, but the checksum does not match. A word may have been swapped for another listed word, or the order may be wrong.');
+                }
+                addLine('Keys are still derived from the phrase as entered — make sure it is exactly what you intend.');
+            }
+
             function generateFromSeed() {
                 resetOutput();
 
                 const phrase = mnemonicInput.value.trim().replace(/\s+/g, ' ');
                 const passphrase = passInput.value;
+                renderTypos(true);
                 if (!phrase) { showErr('Please enter a seed phrase.'); return; }
 
                 if (!isValidBip39(phrase)) {
-                    showWarn('⚠ This is not a valid BIP39 mnemonic (unknown words or invalid checksum). Deriving keys anyway from the raw phrase — make sure it is exactly what you intend.');
+                    warnInvalidPhrase(phrase);
                 }
 
                 let seedHex;
@@ -1334,6 +1372,111 @@
             const seedPhrase = () => mnemonicInput.value.trim().replace(/\s+/g, ' ');
             const seedKey = (phrase, passphrase) => phrase + '\n' + passphrase;
 
+            // --- Typo suggestions -------------------------------------------------
+            // A word outside the BIP39 list that sits close to a listed one is
+            // pointed out below the field. The phrase itself only changes when a
+            // suggestion is clicked: an unlisted word may well be intended.
+            const typosEl = document.getElementById('hd-typos');
+            const bip39Words = Array.from({ length: 2048 }, (_, i) => ethers.wordlists.en.getWord(i));
+            const bip39Set = new Set(bip39Words);
+
+            // Edit distance where swapping two neighbouring letters is one edit.
+            function editDistance(a, b) {
+                const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+                for (let j = 1; j <= b.length; j++) d[0][j] = j;
+                for (let i = 1; i <= a.length; i++) {
+                    for (let j = 1; j <= b.length; j++) {
+                        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1,
+                            d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+                        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+                            d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+                        }
+                    }
+                }
+                return d[a.length][b.length];
+            }
+
+            function suggestWords(word) {
+                if (!/^[a-z]{3,16}$/.test(word)) return [];
+                const maxDistance = word.length >= 6 ? 2 : 1;
+                const found = [];
+                for (const w of bip39Words) {
+                    let shared = 0;
+                    while (shared < w.length && w[shared] === word[shared]) shared++;
+                    let distance = Math.abs(w.length - word.length) > maxDistance
+                        ? Infinity : editDistance(word, w);
+                    // The first four letters identify a BIP39 word.
+                    if (distance > maxDistance && shared >= 4) distance = maxDistance;
+                    if (distance <= maxDistance) found.push({ w, distance, shared });
+                }
+                return found
+                    .sort((a, b) => a.distance - b.distance || b.shared - a.shared)
+                    .slice(0, 3).map(f => f.w);
+            }
+
+            function findTypos(commit) {
+                const caret = mnemonicInput.selectionEnd;
+                return [...mnemonicInput.value.matchAll(/\S+/g)].flatMap((m, i) => {
+                    const word = m[0].toLowerCase();
+                    if (bip39Set.has(word)) return [];
+                    // Still being typed, and on the way to a listed word.
+                    if (!commit && m.index + word.length === caret
+                        && bip39Words.some(w => w.startsWith(word))) return [];
+                    const suggestions = suggestWords(word);
+                    return suggestions.length
+                        ? [{ number: i + 1, text: m[0], start: m.index, suggestions }] : [];
+                });
+            }
+
+            function replaceTypo(typo, word) {
+                const end = typo.start + typo.text.length;
+                const caret = mnemonicInput.selectionEnd;
+                mnemonicInput.focus();
+                mnemonicInput.setSelectionRange(typo.start, end);
+                // insertText fires the input event and keeps the edit undoable.
+                if (!document.execCommand('insertText', false, word)) {
+                    mnemonicInput.setRangeText(word, typo.start, end, 'end');
+                    mnemonicInput.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                if (caret > end) {
+                    const pos = caret + word.length - typo.text.length;
+                    mnemonicInput.setSelectionRange(pos, pos);
+                }
+            }
+
+            function renderTypos(commit) {
+                const typos = findTypos(commit);
+                typosEl.textContent = '';
+                typosEl.style.display = typos.length ? 'block' : 'none';
+                if (!typos.length) return;
+                const lead = document.createElement('div');
+                lead.textContent = 'Did you mistype a word? Click a suggestion to replace it, or leave the phrase as it is.';
+                typosEl.appendChild(lead);
+                typos.forEach(typo => {
+                    const row = document.createElement('div');
+                    row.className = 'hd-typo-row';
+                    row.setAttribute('data-i18n-skip', '');
+                    const label = document.createElement('span');
+                    label.className = 'hd-typo-word';
+                    label.textContent = '#' + typo.number + ' ' + typo.text + ' →';
+                    row.appendChild(label);
+                    typo.suggestions.forEach(word => {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'btn btn-small';
+                        btn.textContent = word;
+                        btn.addEventListener('click', () => replaceTypo(typo, word));
+                        row.appendChild(btn);
+                    });
+                    typosEl.appendChild(row);
+                });
+            }
+            // Keep focus in the field while a suggestion is pressed; the blur
+            // would redraw the list before the click lands.
+            typosEl.addEventListener('mousedown', (e) => {
+                if (e.target.closest('button')) e.preventDefault();
+            });
+
             // Live seed handling, mirroring the hex tab: derive the moment the
             // phrase is a valid BIP39 mnemonic. Anything else stays quiet while
             // typing and is derived (with the warning) on commit — a phrase
@@ -1341,6 +1484,7 @@
             function handleSeedInput(commit) {
                 const phrase = seedPhrase();
                 syncWordPreset(phrase);
+                renderTypos(commit);
                 if (!phrase) { resetOutput(); return; }
                 // Unchanged (e.g. the blur after typing it): keep the output, so
                 // a click that caused the blur still lands on what it was aimed at.
