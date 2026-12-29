@@ -1376,6 +1376,7 @@
             // A word outside the BIP39 list that sits close to a listed one is
             // pointed out below the field. The phrase itself only changes when a
             // suggestion is clicked: an unlisted word may well be intended.
+            // Unlisted words that resemble nothing on the list are just named.
             const typosEl = document.getElementById('hd-typos');
             const bip39Words = Array.from({ length: 2048 }, (_, i) => ethers.wordlists.en.getWord(i));
             const bip39Set = new Set(bip39Words);
@@ -1414,7 +1415,7 @@
                     .slice(0, 3).map(f => f.w);
             }
 
-            function findTypos(commit) {
+            function findUnlisted(commit) {
                 const caret = mnemonicInput.selectionEnd;
                 return [...mnemonicInput.value.matchAll(/\S+/g)].flatMap((m, i) => {
                     const word = m[0].toLowerCase();
@@ -1422,9 +1423,7 @@
                     // Still being typed, and on the way to a listed word.
                     if (!commit && m.index + word.length === caret
                         && bip39Words.some(w => w.startsWith(word))) return [];
-                    const suggestions = suggestWords(word);
-                    return suggestions.length
-                        ? [{ number: i + 1, text: m[0], start: m.index, suggestions }] : [];
+                    return [{ number: i + 1, text: m[0], start: m.index, suggestions: suggestWords(word) }];
                 });
             }
 
@@ -1445,9 +1444,23 @@
             }
 
             function renderTypos(commit) {
-                const typos = findTypos(commit);
+                const unlisted = findUnlisted(commit);
+                const typos = unlisted.filter(u => u.suggestions.length);
+                const unknown = unlisted.filter(u => !u.suggestions.length);
                 typosEl.textContent = '';
-                typosEl.style.display = typos.length ? 'block' : 'none';
+                typosEl.style.display = unlisted.length ? 'block' : 'none';
+                if (unknown.length) {
+                    const line = document.createElement('div');
+                    line.className = 'hd-unlisted';
+                    const label = document.createElement('span');
+                    label.textContent = 'Not on the English BIP39 word list:';
+                    const words = document.createElement('span');
+                    words.className = 'hd-typo-word';
+                    words.setAttribute('data-i18n-skip', '');
+                    words.textContent = ' ' + unknown.map(u => '#' + u.number + ' ' + u.text).join(', ');
+                    line.append(label, words);
+                    typosEl.appendChild(line);
+                }
                 if (!typos.length) return;
                 const lead = document.createElement('div');
                 lead.textContent = 'Did you mistype a word? Click a suggestion to replace it, or leave the phrase as it is.';

@@ -125,9 +125,13 @@ test('seed mode: points out likely typos and replaces them only on click', async
     assert.equal(await page.$eval('#hd-typos', e => e.style.display), 'none');
     await page.waitForSelector('#hd-summary .card');
 
-    // Words that resemble nothing on the list are not questioned.
-    await page.fill('#hd-mnemonic', 'zzzzzz 1234 ');
+    // Words that resemble nothing on the list are named while typing, with
+    // nothing to click.
+    await page.fill('#hd-mnemonic', 'zzzzzz abandon 1234');
     assert.deepEqual(await rows(), []);
+    assert.equal(await page.$eval('#hd-typos', e => e.textContent),
+        'Not on the English BIP39 word list: #1 zzzzzz, #3 1234');
+    assert.equal(await page.$eval('#hd-warn', e => e.style.display), 'none');
 
     // An unlisted phrase still derives with its suggestions left alone.
     await page.fill('#hd-mnemonic', typed);
