@@ -164,10 +164,9 @@ window.TxCore = (() => {
         return tx;
     }
 
-    // --- Calldata, matched against the bundled ABIs ------------------------
+    // --- Calldata ----------------------------------------------------------
     let bySelector = null;
-    function decodeCalldata(data) {
-        if (!data || data.length < 10) return null;
+    function bundledFragment(selector) {
         if (!bySelector) {
             bySelector = new Map();
             (window.WELLKNOWN_ABIS || []).forEach(({ abi }) => {
@@ -176,19 +175,49 @@ window.TxCore = (() => {
                 });
             });
         }
-        const fragment = bySelector.get(data.slice(0, 10).toLowerCase());
-        if (!fragment) return null;
+        return bySelector.get(selector) || null;
+    }
+
+    // null unless the arguments encode back to exactly the same bytes, so
+    // trailing or non-standard data never goes unmentioned
+    function decodeArgs(fragment, data) {
         try {
             const iface = new ethers.Interface([fragment]);
             const args = iface.decodeFunctionData(fragment, data);
-            // Trailing or non-standard bytes would otherwise go unmentioned.
-            if (iface.encodeFunctionData(fragment, args) !== data.toLowerCase()) return null;
-            const show = v => Array.isArray(v) ? '[' + Array.from(v, show).join(', ') + ']' : String(v);
-            return {
-                signature: fragment.format('sighash'),
-                args: fragment.inputs.map((p, i) => ({ name: p.name || String(i), type: p.type, value: show(args[i]) })),
-            };
+            return iface.encodeFunctionData(fragment, args) === data.toLowerCase() ? args : null;
         } catch (e) { return null; }
+    }
+
+    // A typed signature such as "transfer(address to, uint256)", checked
+    // against the calldata it is meant to describe
+    function matchSignature(text, data) {
+        let fragment;
+        try { fragment = ethers.FunctionFragment.from('function ' + text.trim().replace(/^function\s+/, '').replace(/;$/, '')); }
+        catch (e) { throw new Error('Enter a function signature such as transfer(address to, uint256 amount).'); }
+        if (fragment.selector !== data.slice(0, 10).toLowerCase()) throw new Error('This signature does not match the function selector in the data.');
+        if (!decodeArgs(fragment, data)) throw new Error('The data does not decode with the arguments of this signature.');
+        return fragment;
+    }
+    const formatSignature = f => f.name + '(' + f.inputs.map(p => p.format('full')).join(', ') + ')';
+
+    // signature: optional, and ignored when it does not match. A bundled
+    // definition decides the function; the signature may name its arguments.
+    function decodeCalldata(data, signature) {
+        if (!data || data.length < 10) return null;
+        let given = null;
+        try { if (signature) given = matchSignature(signature, data); } catch (e) { /* ignored */ }
+        const bundled = bundledFragment(data.slice(0, 10).toLowerCase());
+        const usable = bundled && decodeArgs(bundled, data) ? bundled : null;
+        const fragment = given && (!usable || given.format('sighash') === usable.format('sighash')) ? given : usable;
+        if (!fragment) return null;
+        const args = decodeArgs(fragment, data);
+        const show = v => Array.isArray(v) ? '[' + Array.from(v, show).join(', ') + ']' : String(v);
+        return {
+            signature: fragment.format('sighash'),
+            args: fragment.inputs.map((p, i) => ({
+                name: p.name || (usable && usable.inputs[i].name) || String(i), type: p.type, value: show(args[i]),
+            })),
+        };
     }
 
     // --- Bitcoin -----------------------------------------------------------
@@ -416,10 +445,10 @@ window.TxCore = (() => {
     }
     function callout(kind, text) { return el('div', 'tx-callout ' + kind, text); }
 
-    function calldataRows(data) {
+    function calldataRows(data, signature) {
         if (data === '0x') return [row('Data', '', { note: 'Empty' })];
         const rows = [];
-        const call = decodeCalldata(data);
+        const call = decodeCalldata(data, signature);
         if (call) {
             rows.push(row('Function', call.signature));
             call.args.forEach(a => {
@@ -431,14 +460,14 @@ window.TxCore = (() => {
                 rows.push(r);
             });
         } else {
-            rows.push(row('Function', data.slice(0, 10), { note: 'Not in the bundled ABIs — check the calldata yourself.' }));
+            rows.push(row('Function', data.slice(0, 10), { note: 'Unknown function — check the calldata yourself.' }));
         }
         rows.push(row('Data', data, { copy: true }));
         return rows;
     }
 
     return {
-        chainName, chainSymbol, CHAINS, BTC_NETS, decode, decodeCalldata,
+        chainName, chainSymbol, CHAINS, BTC_NETS, decode, decodeCalldata, matchSignature, formatSignature,
         describeOutput, inputAddress, scriptAsm,
         parseInteger, parseAmount, formatAmount,
         el, row, callout, copyButton, calldataRows,

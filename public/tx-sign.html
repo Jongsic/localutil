@@ -117,6 +117,12 @@
                                     <textarea id="ts-data" class="mono" rows="4" placeholder="0x…" spellcheck="false"></textarea>
                                     <div class="ts-error" id="ts-data-error"></div>
                                 </div>
+                                <div class="field-group" data-field="ts-sig">
+                                    <label for="ts-sig">Function signature (optional)</label>
+                                    <input type="text" class="mono" id="ts-sig" placeholder="transfer(address to, uint256 amount)" autocomplete="off" spellcheck="false">
+                                    <div class="field-hint">Shows the call by name in the review, also for whoever opens the link. Argument names can be left out.</div>
+                                    <div class="ts-error" id="ts-sig-error"></div>
+                                </div>
                                     <div class="form-grid">
                                 <div class="field-group" data-field="ts-nonce">
                                     <label for="ts-nonce">Nonce</label>
@@ -275,7 +281,7 @@
         document.addEventListener('DOMContentLoaded', () => {
             const X = window.TxCore;
             const $ = id => document.getElementById('ts-' + id);
-            const TEXT_FIELDS = ['chainId', 'to', 'value', 'data', 'nonce', 'gasLimit', 'maxFeePerGas', 'maxPriorityFeePerGas', 'gasPrice', 'from'];
+            const TEXT_FIELDS = ['chainId', 'to', 'value', 'data', 'sig', 'nonce', 'gasLimit', 'maxFeePerGas', 'maxPriorityFeePerGas', 'gasPrice', 'from'];
             const AMOUNTS = { value: '18', maxFeePerGas: '9', maxPriorityFeePerGas: '9', gasPrice: '9' }; // default unit
             const LINK_KEYS = [...TEXT_FIELDS, 'type', 'deploy'];
             const touched = new Set();
@@ -318,6 +324,14 @@
                     if (!s && $('deploy').checked) throw new Error('A deployment needs the contract bytecode.');
                     return '0x' + s;
                 },
+                // Describes the data for people; it is not part of the transaction.
+                sig() {
+                    const text = $('sig').value.trim();
+                    if (!text || $('deploy').checked) return null;
+                    let data;
+                    try { data = PARSERS.data(); } catch (e) { return null; /* reported on its own field */ }
+                    return X.formatSignature(X.matchSignature(text, data));
+                },
                 nonce() {
                     const n = X.parseInteger(need('nonce'));
                     if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('The nonce is too large.');
@@ -340,7 +354,7 @@
                 from: () => $('from').value.trim() ? address($('from').value.trim()) : null,
             };
             const isLegacy = () => $('type').value === '0';
-            const activeFields = () => ['chainId', 'type', 'to', 'value', 'data', 'nonce', 'gasLimit',
+            const activeFields = () => ['chainId', 'type', 'to', 'value', 'data', 'sig', 'nonce', 'gasLimit',
                 ...(isLegacy() ? ['gasPrice'] : ['maxFeePerGas', 'maxPriorityFeePerGas']), 'from'];
 
             // { tx, errors } — tx is null while any field is invalid
@@ -385,6 +399,7 @@
                 show('maxFeePerGas', !isLegacy());
                 show('maxPriorityFeePerGas', !isLegacy());
                 show('to', !$('deploy').checked);
+                show('sig', !$('deploy').checked);
 
                 let id = null;
                 try { id = PARSERS.chainId(); } catch (e) { /* no hint yet */ }
@@ -426,7 +441,7 @@
                     X.row('Network', [X.chainName(tx.chainId), '(' + tx.chainId + ')'].filter(Boolean).join(' ')),
                     tx.to ? X.row('To address', tx.to, { copy: true }) : X.row('To address', '', { note: 'Contract creation' }),
                     X.row('Value', coin(tx.value)),
-                    ...X.calldataRows(tx.data),
+                    ...X.calldataRows(tx.data, tx.sig),
                     X.row('Nonce', tx.nonce),
                     X.row('Gas limit', tx.gasLimit),
                     ...(tx.type === 0
@@ -801,7 +816,7 @@
                     fail('The signer address is not the expected signer of this transaction.');
                     return;
                 }
-                const { from, ...fields } = tx;
+                const { from, sig, ...fields } = tx;
                 $('sign').disabled = true;
                 $('ledger-error').textContent = '';
                 if (signer.send) {
@@ -959,6 +974,8 @@
                     || (p.get('type') === '0' ? p.has('maxFeePerGas') || p.has('maxPriorityFeePerGas') : p.has('gasPrice'));
                 if (p.get('type') === '0') $('type').value = '0';
                 $('deploy').checked = p.get('deploy') === '1';
+                // A signature that does not fit is dropped: the transaction stands without it.
+                try { PARSERS.sig(); } catch (e) { $('sig').value = ''; }
                 $('link-warn').textContent = 'The link has parameters this page does not use or that contradict each other. Check every field.';
                 $('link-warn').hidden = !problems;
                 LINK_KEYS.forEach(name => touched.add(name));

@@ -189,6 +189,69 @@ test('sign: a link with contradicting or malformed parameters is flagged', async
     assert.deepEqual(Object.keys(await rows('#ts-review')), ['Value', 'Max fee per gas', 'Max priority fee per gas']);
 });
 
+test('sign: a function signature names the call, travels in the link, and is checked', async () => {
+    const encode = (sig, args) => page.evaluate(([s, a]) => new ethers.Interface(['function ' + s]).encodeFunctionData(s.split('(')[0], a), [sig, args]);
+    await env.goto('tx-sign.html');
+    const data = await encode('settle(uint256,address)', ['42', TO]);
+    await fill({ chainId: '1', to: TO, data, nonce: '0', gasLimit: '90000', maxFeePerGas: '2', maxPriorityFeePerGas: '1' });
+    const error = async sig => {
+        await page.fill('#ts-sig', sig);
+        await page.press('#ts-sig', 'Tab');
+        return page.textContent('#ts-sig-error');
+    };
+    assert.match(await error('settle(uint256 id, uint256 to)'), /does not match/);
+    assert.ok(await page.isDisabled('#ts-confirm'));
+    assert.match(await error('settle(('), /Enter a function signature/);
+    assert.equal(await error('function settle(uint id, address) external returns (bool);'), '');
+
+    await confirm();
+    let review = await rows('#ts-review');
+    assert.equal(review.Function, 'settle(uint256,address)');
+    assert.equal(review['id (uint256)'], '42');
+    assert.equal(review['1 (address)'], TO, 'an unnamed argument falls back to its position');
+
+    const link = page.url();
+    await page.goto('about:blank');
+    await page.goto(link, { waitUntil: 'networkidle' });
+    assert.deepEqual(await rows('#ts-review'), review);
+
+    // Signing is unaffected by it.
+    await page.fill('#ts-pk', EIP155_PK);
+    await page.click('#ts-sign');
+    await page.waitForSelector('#ts-output', { state: 'visible' });
+    const signed = await raw();
+
+    // In a link, a signature that does not fit simply goes unused.
+    const base = { chainId: 1, to: TO, value: 0, data, nonce: 0, gasLimit: 90000, maxFeePerGas: 2e9, maxPriorityFeePerGas: 1e9 };
+    for (const sig of ['harmless(uint256 id,address to)', 'settle((']) {
+        await page.goto('about:blank');
+        await env.goto('tx-sign.html#' + new URLSearchParams({ ...base, sig }));
+        review = await rows('#ts-review');
+        assert.match(review.Function, new RegExp('^' + data.slice(0, 10)));
+        assert.equal(review['id (uint256)'], undefined);
+        assert.equal(await visible('#ts-link-warn'), false);
+    }
+    await page.fill('#ts-pk', EIP155_PK);
+    await page.click('#ts-sign');
+    await page.waitForSelector('#ts-output', { state: 'visible' });
+    assert.equal(await raw(), signed);
+
+    // Bytes the arguments do not account for make it unusable, too.
+    await page.goto('about:blank');
+    await env.goto('tx-sign.html#' + new URLSearchParams({ ...base, data: data + '00', sig: 'settle(uint256 id,address to)' }));
+    assert.match((await rows('#ts-review')).Function, new RegExp('^' + data.slice(0, 10)));
+});
+
+test('sign: a signature can rename the arguments of a bundled function', async () => {
+    await env.goto('tx-sign.html');
+    const got = await page.evaluate(to => {
+        const data = new ethers.Interface(['function approve(address,uint256)']).encodeFunctionData('approve', [to, 7n]);
+        const names = sig => TxCore.decodeCalldata(data, sig).args.map(a => a.name);
+        return [names(), names('approve(address,uint256)'), names('approve(address operator,uint256 tokenId)')];
+    }, TO);
+    assert.deepEqual(got, [['spender', 'value'], ['spender', 'value'], ['operator', 'tokenId']]);
+});
+
 test('sign: changing the unit keeps the amount', async () => {
     await env.goto('tx-sign.html');
     await page.fill('#ts-value', '0.25');
