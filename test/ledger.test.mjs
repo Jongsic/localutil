@@ -122,8 +122,8 @@ async function connect() {
 }
 const sign = async () => {
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-output', { state: 'visible' });
-    return page.inputValue('#ts-raw');
+    await page.waitForSelector('.ts-output', { state: 'visible' });
+    return page.inputValue('.ts-raw');
 };
 const signerRow = () => page.$eval('#ts-signer .tx-kv-data', e => e.textContent);
 
@@ -232,7 +232,7 @@ test('device refusals are explained and leave no output', async () => {
         await page.click('#ts-sign');
         await page.waitForSelector('#ts-sign-error', { state: 'visible' });
         assert.match(await page.textContent('#ts-sign-error'), message);
-        assert.equal(await page.isVisible('#ts-output'), false);
+        assert.equal(await page.isVisible('.ts-output'), false);
     }
 });
 

@@ -24,7 +24,7 @@ const LEGACY_LINK = new URLSearchParams({
 const rows = (scope) => page.$$eval(`${scope} .tx-kv`, els => Object.fromEntries(els.map(e =>
     [e.querySelector('.tx-kv-key').textContent, e.querySelector('.tx-kv-val').innerText.trim()])));
 const visible = sel => page.isVisible(sel);
-const raw = () => page.inputValue('#ts-raw');
+const raw = () => page.inputValue('.ts-raw');
 
 async function confirm() {
     await page.click('#ts-confirm');
@@ -39,7 +39,7 @@ test('sign: reproduces the EIP-155 example byte for byte', async () => {
     await page.fill('#ts-pk', EIP155_PK);
     assert.equal((await rows('#ts-signer')).Address, EIP155_ADDR);
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-output', { state: 'visible' });
+    await page.waitForSelector('.ts-output', { state: 'visible' });
     assert.equal(await raw(), EIP155_RAW);
 });
 
@@ -59,19 +59,33 @@ test('sign: EIP-1559 on another chain matches ethers, with units and calldata', 
     assert.equal(review.Function, 'transfer(address,uint256)');
     assert.equal(review['Highest possible fee'], '0.00165 KAIA');
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-output', { state: 'visible' });
+    await page.waitForSelector('.ts-output', { state: 'visible' });
     const expected = await page.evaluate(([pk, to, data]) => new ethers.Wallet(pk).signTransaction({
         type: 2, chainId: 8217, to, value: 5n * 10n ** 17n, data, nonce: 3, gasLimit: 60000,
         maxFeePerGas: 27500000000n, maxPriorityFeePerGas: 1000000000n,
     }), ['0x' + EIP155_PK, TO, data]);
     assert.equal(await raw(), expected);
 
-    // Going back to edit withdraws the signed result.
+    // Going back to edit folds the signed result; it is no longer the current one.
     await page.click('#ts-edit');
     await page.fill('#ts-nonce', '4');
     await confirm();
-    assert.equal(await visible('#ts-output'), false);
-    assert.equal(await raw(), '');
+    assert.equal(await visible('.ts-output'), false);
+
+    // The next one joins it on top, and both keep what they were made from.
+    await page.click('#ts-sign');
+    await page.waitForSelector('.ts-output', { state: 'visible' });
+    assert.notEqual(await raw(), expected);
+    const entries = await page.$$eval('.ts-entry', els => els.map(e => [e.open, e.querySelector('.ts-entry-no').textContent,
+        e.querySelector('.ts-entry-title').textContent, e.querySelector('.ts-entry-tx').textContent]));
+    assert.deepEqual(entries, ['4', '3'].map((nonce, i) =>
+        [i === 0, '#' + (2 - i), 'Signed with a private key', `Kaia (8217) · nonce ${nonce} · 0.5 KAIA → ${TO}`]));
+    await page.click('.ts-entry:last-child > summary');
+    assert.equal(await page.inputValue('.ts-entry:last-child .ts-raw'), expected);
+    await page.click('.ts-entry:last-child .ts-entry-details > summary');
+    const kept = await rows('.ts-entry:last-child .ts-entry-fields');
+    assert.equal(kept.Nonce, '3');
+    assert.ok(kept.From.startsWith(EIP155_ADDR));
 });
 
 test('sign: the form and the review are never shown together', async () => {
@@ -177,7 +191,7 @@ test('sign: refuses bad fields, an unexpected signer and a mistyped address', as
     await page.fill('#ts-pk', EIP155_PK);
     await page.click('#ts-sign');
     assert.match(await page.textContent('#ts-sign-error'), /not the expected signer/);
-    assert.equal(await raw(), '');
+    assert.equal(await page.$('.ts-entry'), null);
 });
 
 test('sign: a link with contradicting or malformed parameters is flagged', async () => {
@@ -218,7 +232,7 @@ test('sign: a function signature names the call, travels in the link, and is che
     // Signing is unaffected by it.
     await page.fill('#ts-pk', EIP155_PK);
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-output', { state: 'visible' });
+    await page.waitForSelector('.ts-output', { state: 'visible' });
     const signed = await raw();
 
     // In a link, a signature that does not fit simply goes unused.
@@ -233,7 +247,7 @@ test('sign: a function signature names the call, travels in the link, and is che
     }
     await page.fill('#ts-pk', EIP155_PK);
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-output', { state: 'visible' });
+    await page.waitForSelector('.ts-output', { state: 'visible' });
     assert.equal(await raw(), signed);
 
     // Bytes the arguments do not account for make it unusable, too.

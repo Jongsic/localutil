@@ -38,7 +38,7 @@
         .ts-form .input-group input { flex: 1; min-width: 0; }
         .ts-error { color: var(--danger); }
         .ts-error:empty, .ts-hint:empty { display: none; }
-        #ts-confirm:disabled, #ts-sign:disabled, #ts-curl-copy:disabled { background: var(--bg-subtle); border-color: var(--border-color); color: var(--text-faint); cursor: not-allowed; transform: none; }
+        #ts-confirm:disabled, #ts-sign:disabled, .ts-curl-copy:disabled { background: var(--bg-subtle); border-color: var(--border-color); color: var(--text-faint); cursor: not-allowed; transform: none; }
         .ts-missing > label, #ts-left-names span {
             align-self: flex-start;
             padding: 1px 7px;
@@ -57,8 +57,23 @@
         .ts-banner { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
         .ts-stack { display: flex; flex-direction: column; gap: 10px; }
         .ts-stack:empty, [hidden] { display: none !important; }
-        #ts-decode { text-decoration: none; }
-        #ts-raw { min-height: 150px; word-break: break-all; }
+        .ts-decode { text-decoration: none; }
+        .ts-raw { min-height: 150px; word-break: break-all; }
+        #ts-log { margin-top: 12px; padding-top: 24px; border-top: 2px solid var(--border-color); }
+        .ts-entry > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; cursor: pointer; list-style: none; }
+        .ts-entry > summary::-webkit-details-marker { display: none; }
+        .ts-entry > summary::before { content: '▶'; font-size: 0.7em; color: var(--text-faint); }
+        .ts-entry[open] > summary::before { transform: rotate(90deg); }
+        .ts-entry[open] > summary { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--border-color); }
+        .ts-entry-title { font-weight: 700; }
+        .ts-entry-no, .ts-entry-time, .ts-entry-tx { color: var(--text-muted); }
+        .ts-entry-time { margin-left: auto; }
+        .ts-entry-tx { flex-basis: 100%; font-family: var(--font-mono); overflow-wrap: anywhere; }
+        .ts-badge { padding: 1px 9px; border-radius: var(--r-pill); font-weight: 600; color: var(--text-muted); background: var(--bg-subtle); }
+        .ts-badge.ok { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
+        .ts-badge.warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+        .ts-badge.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+        .ts-entry-details > summary { cursor: pointer; color: var(--text-muted); font-weight: 600; }
     </style>
 </head>
 
@@ -243,38 +258,66 @@
                                     <button type="button" class="btn btn-primary" id="ts-sign">Sign transaction</button>
                                     <div class="tx-callout error" id="ts-sign-error" hidden></div>
                                 </div>
-                                <div class="card ts-form" id="ts-output" hidden>
-                                    <div class="card-title">Signed raw transaction</div>
-                                    <div class="tx-callout ok">Decoded again and checked: the signer and every field match the review. It has not been broadcast.</div>
-                                    <textarea id="ts-raw" class="mono" readonly aria-label="Signed raw transaction"></textarea>
-                                    <div class="flex-row wrap gap-1">
-                                        <button type="button" class="btn btn-primary" id="ts-copy">Copy raw transaction</button>
-                                        <a class="btn" id="ts-decode" target="_blank" rel="noopener">Open in decoder</a>
-                                    </div>
-                                    <div id="ts-hash"></div>
-                                    <div class="field-group">
-                                        <label for="ts-rpc">Send it from a terminal</label>
-                                        <input type="text" class="mono" id="ts-rpc" placeholder="RPC URL, e.g. https://…" autocomplete="off" spellcheck="false">
-                                        <div class="ts-error" id="ts-rpc-error"></div>
-                                        <textarea id="ts-curl" class="mono" rows="5" readonly aria-label="Command that sends the transaction"></textarea>
-                                        <div class="field-hint">Running this command broadcasts the transaction. This page only writes it and never connects to the RPC.</div>
-                                        <button type="button" class="btn" id="ts-curl-copy" style="align-self:flex-start">Copy command</button>
-                                    </div>
-                                </div>
                             </div>
                         </div>
-                        <!-- Outside the review: what was sent stays sent, whatever is edited next -->
-                        <div class="card ts-stack" id="ts-sent" hidden>
-                            <div class="card-title" id="ts-sent-title" style="margin-bottom:0">Sent with MetaMask</div>
-                            <div class="ts-stack" id="ts-sent-note" aria-live="polite"></div>
-                            <div id="ts-sent-rows"></div>
-                            <button type="button" class="btn" id="ts-sent-check" style="align-self:flex-start" hidden>Check again</button>
-                        </div>
+                        <!-- Outside the review: a result stays a result, whatever is edited next -->
+                        <section class="ts-stack" id="ts-log" aria-labelledby="ts-log-title" hidden>
+                            <div>
+                                <div class="card-title" id="ts-log-title">Results</div>
+                                <div class="card-subtitle" style="margin-bottom:0">What was signed or sent on this page, newest first. Each entry belongs to the transaction it names, not to the one being edited. Closing or reloading the page clears the list.</div>
+                            </div>
+                            <div class="ts-stack" id="ts-entries"></div>
+                        </section>
                     </div>
                 </section>
             </div>
         </main>
     </div>
+
+    <template id="ts-entry-template">
+        <details class="card ts-entry" open>
+            <summary>
+                <span class="ts-entry-no" data-i18n-skip></span>
+                <span class="ts-entry-title"></span>
+                <span class="ts-badge"></span>
+                <span class="ts-entry-time" data-i18n-skip></span>
+                <span class="ts-entry-tx" data-i18n-skip></span>
+            </summary>
+            <div class="ts-stack">
+                <div class="ts-stack ts-result"></div>
+                <details class="ts-entry-details">
+                    <summary>Transaction details</summary>
+                    <div class="ts-entry-fields"></div>
+                </details>
+            </div>
+        </details>
+    </template>
+    <template id="ts-signed-template">
+        <div class="ts-form ts-output">
+            <div class="tx-callout ok">Decoded again and checked: the signer and every field match the review. It has not been broadcast.</div>
+            <textarea class="mono ts-raw" readonly aria-label="Signed raw transaction"></textarea>
+            <div class="flex-row wrap gap-1">
+                <button type="button" class="btn btn-primary ts-copy">Copy raw transaction</button>
+                <a class="btn ts-decode" target="_blank" rel="noopener">Open in decoder</a>
+            </div>
+            <div class="ts-rows"></div>
+            <div class="field-group">
+                <label>Send it from a terminal</label>
+                <input type="text" class="mono ts-rpc" aria-label="Send it from a terminal" placeholder="RPC URL, e.g. https://…" autocomplete="off" spellcheck="false">
+                <div class="ts-error ts-rpc-error"></div>
+                <textarea class="mono ts-curl" rows="5" readonly aria-label="Command that sends the transaction"></textarea>
+                <div class="field-hint">Running this command broadcasts the transaction. This page only writes it and never connects to the RPC.</div>
+                <button type="button" class="btn ts-curl-copy" style="align-self:flex-start">Copy command</button>
+            </div>
+        </div>
+    </template>
+    <template id="ts-sent-template">
+        <div class="ts-stack ts-sent">
+            <div class="ts-stack ts-note" aria-live="polite"></div>
+            <div class="ts-rows"></div>
+            <button type="button" class="btn ts-check-again" style="align-self:flex-start" hidden>Check again</button>
+        </div>
+    </template>
 
     <div id="toast" class="toast">Copied to clipboard!</div>
 
@@ -378,12 +421,30 @@
             }
 
             // --- Rendering ---------------------------------------------------
+            // Shared by the review and by the results
+            const coinOf = tx => v => X.formatAmount(v, 18) + ' ' + (X.chainSymbol(tx.chainId) || 'coin');
+            const gwei = v => X.formatAmount(v, 9) + ' gwei';
+            const networkOf = tx => [X.chainName(tx.chainId), '(' + tx.chainId + ')'].filter(Boolean).join(' ');
+            function txRows(tx) {
+                const coin = coinOf(tx);
+                return [
+                    X.row('Network', networkOf(tx)),
+                    tx.to ? X.row('To address', tx.to, { copy: true }) : X.row('To address', '', { note: 'Contract creation' }),
+                    X.row('Value', coin(tx.value)),
+                    ...X.calldataRows(tx.data, tx.sig),
+                    X.row('Nonce', tx.nonce),
+                    X.row('Gas limit', tx.gasLimit),
+                    ...(tx.type === 0
+                        ? [X.row('Gas price', gwei(tx.gasPrice))]
+                        : [X.row('Max fee per gas', gwei(tx.maxFeePerGas)), X.row('Max priority fee per gas', gwei(tx.maxPriorityFeePerGas))]),
+                ];
+            }
+
             const enableSign = () => { $('sign').disabled = kind !== 'pk' && !connected(); };
 
             function changed() {
                 signRun++;
-                $('output').hidden = true;
-                $('raw').value = '';
+                foldLatest();
                 $('sign-error').hidden = true;
                 enableSign();
                 render();
@@ -432,8 +493,7 @@
                     box.append(X.callout('error', 'The link is missing something or has a value that cannot be used. Press Edit to fix it.'), list);
                     return;
                 }
-                const coin = v => X.formatAmount(v, 18) + ' ' + symbol;
-                const gwei = v => X.formatAmount(v, 9) + ' gwei';
+                const coin = coinOf(tx);
                 if (!tx.to) box.appendChild(X.callout('warn', 'This deploys a new contract.'));
                 if (tx.gasLimit < intrinsicGas(tx)) {
                     box.appendChild(X.callout('warn', 'The gas limit is below what this transaction costs before running any code on Ethereum, so it would be rejected there.'));
@@ -441,15 +501,7 @@
                 const rows = X.el('div');
                 rows.append(
                     ...(tx.from ? [X.row('Expected signer', tx.from, { copy: true, note: 'Signing with any other address is refused.' })] : []),
-                    X.row('Network', [X.chainName(tx.chainId), '(' + tx.chainId + ')'].filter(Boolean).join(' ')),
-                    tx.to ? X.row('To address', tx.to, { copy: true }) : X.row('To address', '', { note: 'Contract creation' }),
-                    X.row('Value', coin(tx.value)),
-                    ...X.calldataRows(tx.data, tx.sig),
-                    X.row('Nonce', tx.nonce),
-                    X.row('Gas limit', tx.gasLimit),
-                    ...(tx.type === 0
-                        ? [X.row('Gas price', gwei(tx.gasPrice))]
-                        : [X.row('Max fee per gas', gwei(tx.maxFeePerGas)), X.row('Max priority fee per gas', gwei(tx.maxPriorityFeePerGas))]),
+                    ...txRows(tx),
                     X.row('Highest possible fee', coin(maxFeeOf(tx))),
                     X.row('Value + highest fee', coin(tx.value + maxFeeOf(tx)), { note: 'The signer needs at least this balance.' }),
                 );
@@ -742,7 +794,7 @@
                     ...(tx.type === 0 ? { gasPrice: q(tx.gasPrice) }
                         : { maxFeePerGas: q(tx.maxFeePerGas), maxPriorityFeePerGas: q(tx.maxPriorityFeePerGas) }),
                 }]);
-                watchSent({ request, hash, title: w.labels.sent, tx: { ...tx, from: address } });
+                addSent(w.labels.sent, { ...tx, from: address }, hash, request);
             }
 
             // What the network holds, in the shape the form uses
@@ -758,41 +810,95 @@
                 };
             }
 
+            // --- Results -----------------------------------------------------
+            // Every signature and send adds an entry, in memory only. The latest
+            // one is open until the page moves on to something else.
+            const part = (root, name) => root.querySelector('.ts-' + name);
+            const fromTemplate = name => $(name + '-template').content.firstElementChild.cloneNode(true);
+            let latest = null, lastRpc = '';
+
+            function foldLatest() {
+                if (latest) latest.open = false;
+                latest = null;
+            }
+
+            // title: what was done; tx: what it was done to, with the signer as from
+            function addEntry(title, tx, body) {
+                foldLatest();
+                const entry = fromTemplate('entry');
+                part(entry, 'entry-no').textContent = '#' + ($('entries').childElementCount + 1);
+                part(entry, 'entry-title').textContent = title;
+                part(entry, 'entry-time').textContent = new Date().toLocaleTimeString();
+                part(entry, 'entry-tx').textContent = [networkOf(tx), 'nonce ' + tx.nonce, coinOf(tx)(tx.value) + ' → ' + (tx.to || '—')].join(' · ');
+                part(entry, 'entry-fields').append(X.row('From', tx.from, { copy: true }), ...txRows(tx));
+                part(entry, 'result').appendChild(body);
+                $('entries').prepend(entry);
+                $('log').hidden = false;
+                latest = entry;
+                return {
+                    badge(kind, text) {
+                        part(entry, 'badge').className = 'ts-badge ' + kind;
+                        part(entry, 'badge').textContent = text;
+                    },
+                    reveal() { entry.scrollIntoView({ block: 'nearest' }); },
+                };
+            }
+
+            const copyText = text => navigator.clipboard.writeText(text)
+                .then(() => showToast('Copied to clipboard'))
+                .catch(() => showToast('Copy failed', true));
+
+            function addSigned(title, tx, raw, hash) {
+                const body = fromTemplate('signed');
+                part(body, 'raw').value = raw;
+                part(body, 'decode').href = 'tx-decode.html#raw=' + raw;
+                part(body, 'rows').appendChild(X.row('Transaction hash', hash, { copy: true }));
+                part(body, 'copy').addEventListener('click', () => copyText(raw));
+                part(body, 'curl-copy').addEventListener('click', () => copyText(part(body, 'curl').value));
+                part(body, 'rpc').value = lastRpc;
+                part(body, 'rpc').addEventListener('input', () => { lastRpc = part(body, 'rpc').value; renderCurl(body, raw); });
+                renderCurl(body, raw);
+                const entry = addEntry(title, tx, body);
+                entry.badge('', 'Signed only');
+                entry.reveal();
+            }
+
+            function addSent(title, tx, hash, request) {
+                const body = fromTemplate('sent');
+                const entry = addEntry(title, tx, body);
+                const check = () => compareSent({ body, entry, tx, hash, request });
+                part(body, 'check-again').addEventListener('click', check);
+                check();
+                entry.reveal();
+            }
+
             // Reads the transaction back through the wallet and lists what differs.
-            let sentRun = 0;
-            async function watchSent(sent) {
-                const run = ++sentRun;
-                const { request, hash, title, tx } = sent;
-                const note = (...nodes) => $('sent-note').replaceChildren(...nodes);
-                $('sent').hidden = false;
-                $('sent-title').textContent = title;
-                $('sent-check').hidden = true;
-                $('sent-check').onclick = () => watchSent(sent);
-                $('sent-rows').replaceChildren(X.row('Transaction hash', hash, { copy: true }));
-                note(X.callout('info', 'Sent. Reading it back through the wallet to compare it with the review…'));
-                $('sent').scrollIntoView({ block: 'nearest' });
+            async function compareSent({ body, entry, tx, hash, request }) {
+                const rows = part(body, 'rows');
+                const note = (kind, text) => part(body, 'note').replaceChildren(X.callout(kind, text));
+                part(body, 'check-again').hidden = true;
+                rows.replaceChildren(X.row('Transaction hash', hash, { copy: true }));
+                note('info', 'Sent. Reading it back through the wallet to compare it with the review…');
+                entry.badge('', 'Checking…');
 
                 let actual = null;
                 for (let i = 0; i < 15 && !actual; i++) {
                     if (i) await new Promise(done => setTimeout(done, 2000));
-                    if (run !== sentRun) return;
                     try {
                         const t = await request('eth_getTransactionByHash', [hash]);
                         if (t) actual = fromRpc(t);
                     } catch (e) { /* not available yet */ }
                 }
-                if (run !== sentRun) return;
                 if (!actual) {
-                    note(X.callout('warn', 'Sent, but the wallet could not return the transaction, so it was not compared. The nonce, gas or fees may have changed in the wallet.'));
-                    $('sent-check').hidden = false;
+                    note('warn', 'Sent, but the wallet could not return the transaction, so it was not compared. The nonce, gas or fees may have changed in the wallet.');
+                    entry.badge('warn', 'Not compared');
+                    part(body, 'check-again').hidden = false;
                     return;
                 }
 
-                const gwei = v => X.formatAmount(v, 9) + ' gwei';
-                const coin = v => X.formatAmount(v, 18) + ' ' + (X.chainSymbol(tx.chainId) || 'coin');
                 const FIELDS = [
                     ['chainId', 'Chain ID', String, true], ['from', 'From', String, true],
-                    ['to', 'To address', v => v || '—', true], ['value', 'Value', coin, true], ['data', 'Data', String, true],
+                    ['to', 'To address', v => v || '—', true], ['value', 'Value', coinOf(tx), true], ['data', 'Data', String, true],
                     ['type', 'Transaction type', String], ['nonce', 'Nonce', String], ['gasLimit', 'Gas limit', String],
                     ['gasPrice', 'Gas price', gwei], ['maxFeePerGas', 'Max fee per gas', gwei],
                     ['maxPriorityFeePerGas', 'Max priority fee per gas', gwei],
@@ -800,12 +906,18 @@
                 const show = (v, format) => v === undefined ? '—' : format(v);
                 const diffs = FIELDS.filter(([name]) => !(name === 'chainId' && actual.chainId === undefined)
                     && String(actual[name]) !== String(tx[name]));
-                if (!diffs.length) { note(X.callout('ok', 'The sent transaction matches the review.')); return; }
-                note(diffs.some(d => d[3])
-                    ? X.callout('error', 'The sent transaction does something other than the review: its recipient, value, data, sender or network is different.')
-                    : X.callout('warn', 'The sent transaction differs from the review. The nonce, gas or fees may have been changed in the wallet.'));
+                if (!diffs.length) {
+                    note('ok', 'The sent transaction matches the review.');
+                    entry.badge('ok', 'Matches the review');
+                    return;
+                }
+                const serious = diffs.some(d => d[3]);
+                note(serious ? 'error' : 'warn', serious
+                    ? 'The sent transaction does something other than the review: its recipient, value, data, sender or network is different.'
+                    : 'The sent transaction differs from the review. The nonce, gas or fees may have been changed in the wallet.');
+                entry.badge(serious ? 'error' : 'warn', 'Differs from the review');
                 diffs.forEach(([name, label, format]) => {
-                    $('sent-rows').appendChild(X.row(label, show(tx[name], format) + ' → ' + show(actual[name], format)));
+                    rows.appendChild(X.row(label, show(tx[name], format) + ' → ' + show(actual[name], format)));
                 });
             }
 
@@ -847,6 +959,7 @@
                     return;
                 }
                 const { from, sig, ...fields } = tx;
+                const signedWith = kind === 'ledger' ? 'Signed with a Ledger' : 'Signed with a private key';
                 $('sign').disabled = true;
                 $('ledger-error').textContent = '';
                 if (signer.send) {
@@ -869,12 +982,7 @@
                     const raw = await signer.sign(ethers.Transaction.from(fields));
                     if (run !== signRun) return;
                     const decoded = verify(raw, tx, signer.address);
-                    $('raw').value = raw;
-                    renderCurl();
-                    $('decode').href = 'tx-decode.html#raw=' + raw;
-                    $('hash').replaceChildren(X.row('Transaction hash', decoded.hash, { copy: true }));
-                    $('output').hidden = false;
-                    $('output').scrollIntoView({ block: 'nearest' });
+                    addSigned(signedWith, { ...tx, from: signer.address }, raw, decoded.hash);
                 } catch (e) {
                     if (run === signRun) fail(e.shortMessage || e.message);
                 } finally {
@@ -885,8 +993,8 @@
             // --- Terminal command ---------------------------------------------
             // Meant to be pasted into a shell, so the URL is parsed first and
             // single-quoted; the rest is hex this page produced.
-            function renderCurl() {
-                const typed = $('rpc').value.trim();
+            function renderCurl(body, raw) {
+                const typed = part(body, 'rpc').value.trim();
                 let url = 'RPC_URL', error = '';
                 if (typed) {
                     try {
@@ -895,10 +1003,10 @@
                         url = parsed.href;
                     } catch (e) { error = 'Enter a URL starting with http:// or https://.'; }
                 }
-                $('rpc-error').textContent = error;
-                $('curl-copy').disabled = !typed || !!error;
-                const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [$('raw').value] });
-                $('curl').value = "curl -s '" + url.replace(/'/g, '%27') + "' -H 'content-type: application/json' \\\n  -d '" + body + "'";
+                part(body, 'rpc-error').textContent = error;
+                part(body, 'curl-copy').disabled = !typed || !!error;
+                const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] });
+                part(body, 'curl').value = "curl -s '" + url.replace(/'/g, '%27') + "' -H 'content-type: application/json' \\\n  -d '" + request + "'";
             }
 
             // --- Links -------------------------------------------------------
@@ -1081,17 +1189,6 @@
                 if ($('path').value.trim() === path) setAccount({ path, address });
             }));
             $('sign').addEventListener('click', sign);
-            $('rpc').addEventListener('input', renderCurl);
-            $('curl-copy').addEventListener('click', () => {
-                navigator.clipboard.writeText($('curl').value)
-                    .then(() => showToast('Copied to clipboard'))
-                    .catch(() => showToast('Copy failed', true));
-            });
-            $('copy').addEventListener('click', () => {
-                navigator.clipboard.writeText($('raw').value)
-                    .then(() => showToast('Copied to clipboard'))
-                    .catch(() => showToast('Copy failed', true));
-            });
             // Also fires when the address is edited by hand.
             window.addEventListener('popstate', async () => {
                 if (!await loadLink()) { setReviewing(false); changed(); }

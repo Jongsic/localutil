@@ -61,7 +61,7 @@ async function connect(kind = 'metamask') {
     await page.click('#ts-wallet-connect');
     await page.waitForSelector('#ts-signer .tx-kv');
 }
-const sentRows = () => page.$$eval('#ts-sent-rows .tx-kv', els => Object.fromEntries(els.map(e =>
+const sentRows = () => page.$$eval('.ts-sent .ts-rows .tx-kv', els => Object.fromEntries(els.map(e =>
     [e.querySelector('.tx-kv-key').textContent, e.querySelector('.tx-kv-data').textContent])));
 
 test('MetaMask: warns, switches network, sends the reviewed fields and confirms they match', async () => {
@@ -72,14 +72,14 @@ test('MetaMask: warns, switches network, sends the reviewed fields and confirms 
     await connect();
     assert.equal(await text('#ts-sign'), 'Send with MetaMask');
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-sent .tx-callout.ok');
+    await page.waitForSelector('.ts-sent .tx-callout.ok');
     assert.deepEqual(await page.evaluate(() => fakeWallet.sent), {
         from: ACCOUNT, to: TO, value: '0x5', data: '0xc01a8c84', chainId: '0x2019', type: '0x2', nonce: '0x3',
         gas: '0x15f90', maxFeePerGas: '0xba43b7400', maxPriorityFeePerGas: '0x3b9aca00',
     });
     assert.ok(await page.evaluate(() => fakeWallet.calls.includes('wallet_switchEthereumChain')));
     assert.deepEqual(await sentRows(), { 'Transaction hash': HASH });
-    assert.equal(await page.isVisible('#ts-output'), false);
+    assert.equal(await page.isVisible('.ts-output'), false);
     assert.ok(await page.isDisabled('#ts-sign'), 'a second click must not send it again');
 });
 
@@ -88,8 +88,8 @@ test('MetaMask: lists what the wallet changed', async () => {
     await setup({ change: { gas: '0x186a0', nonce: '0x7' } });
     await connect();
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-sent .tx-callout.warn');
-    assert.match(await text('#ts-sent-note'), /changed in the wallet/);
+    await page.waitForSelector('.ts-sent .tx-callout.warn');
+    assert.match(await text('.ts-note'), /changed in the wallet/);
     assert.deepEqual(await sentRows(), { 'Transaction hash': HASH, Nonce: '3 → 7', 'Gas limit': '90000 → 100000' });
 });
 
@@ -98,7 +98,7 @@ test('MetaMask: a different recipient is an error, not a fee adjustment', async 
     await setup({ change: { to: ACCOUNT } });
     await connect();
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-sent .tx-callout.error');
+    await page.waitForSelector('.ts-sent .tx-callout.error');
     assert.equal((await sentRows())['To address'], TO + ' → ' + ACCOUNT);
 });
 
@@ -117,7 +117,7 @@ test('MetaMask: refusals send nothing and are explained', async () => {
     await setup({ fail: {}, accounts: [TO] });
     assert.match(await attempt(), /account in the wallet changed/);
     assert.equal(await page.evaluate(() => fakeWallet.sent), null);
-    assert.equal(await page.isVisible('#ts-sent'), false);
+    assert.equal(await page.isVisible('.ts-sent'), false);
 });
 
 test('MetaMask: the expected signer still applies, and follows an account switch', async () => {
@@ -130,7 +130,7 @@ test('MetaMask: the expected signer still applies, and follows an account switch
     await page.evaluate(to => fakeWallet.listeners.accountsChanged([to]), TO);
     assert.equal(await text('#ts-signer .tx-kv-data'), TO);
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-sent .tx-callout.ok');
+    await page.waitForSelector('.ts-sent .tx-callout.ok');
 });
 
 test('MetaMask: a send approved after going back to edit is still reported', async () => {
@@ -141,8 +141,26 @@ test('MetaMask: a send approved after going back to edit is still reported', asy
     await page.waitForFunction(() => fakeWallet.release);
     await page.click('#ts-edit');
     await page.evaluate(() => fakeWallet.release());
-    await page.waitForSelector('#ts-sent .tx-callout.ok');
+    await page.waitForSelector('.ts-sent .tx-callout.ok');
     assert.ok(await page.isVisible('#ts-form'));
+});
+
+test('MetaMask: sends pile up as results, each compared on its own', async () => {
+    await open({});
+    await setup({ change: { nonce: '0x7' } });
+    await connect();
+    await page.click('#ts-sign');
+    await page.waitForSelector('.ts-badge.warn');
+    await page.click('#ts-edit');
+    assert.equal(await page.isVisible('.ts-sent'), false);
+    assert.ok(await page.isVisible('.ts-entry-tx'));
+    await page.fill('#ts-nonce', '8');
+    await page.click('#ts-confirm');
+    await setup({ change: {} });
+    await page.click('#ts-sign');
+    await page.waitForSelector('.ts-badge.ok');
+    assert.deepEqual(await page.$$eval('.ts-entry', els => els.map(e => [e.open, e.querySelector('.ts-badge').textContent])),
+        [[true, 'Matches the review'], [false, 'Differs from the review']]);
 });
 
 test('MetaMask: the connection state is explicit, and can be dropped and made again', async () => {
@@ -209,8 +227,8 @@ test('Kaia Wallet: a legacy transaction is sent as reviewed', async () => {
     assert.equal(await text('#ts-sign'), 'Send with Kaia Wallet');
     assert.equal(await page.isVisible('#ts-wallet-fees'), false);
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-sent .tx-callout.ok');
-    assert.equal(await text('#ts-sent-title'), 'Sent with Kaia Wallet');
+    await page.waitForSelector('.ts-sent .tx-callout.ok');
+    assert.equal(await text('.ts-entry-title'), 'Sent with Kaia Wallet');
     assert.deepEqual(await page.evaluate(() => fakeWallet.sent), {
         from: ACCOUNT, to: TO, value: '0x5', data: '0x', chainId: '0x2019', nonce: '0x3', gas: '0x15f90', gasPrice: '0xba43b7400',
     });
@@ -223,7 +241,7 @@ test('Kaia Wallet: says beforehand that EIP-1559 fees are not kept, and lists it
     await connect('kaia');
     assert.ok(await page.isVisible('#ts-wallet-fees'));
     await page.click('#ts-sign');
-    await page.waitForSelector('#ts-sent .tx-callout.warn');
+    await page.waitForSelector('.ts-sent .tx-callout.warn');
     const rows = await sentRows();
     assert.equal(rows['Transaction type'], '2 → 0');
     assert.equal(rows['Gas price'], '— → 25 gwei');
@@ -265,16 +283,16 @@ test('curl: the copied command delivers the raw transaction through a real shell
         await open({});
         await page.fill('#ts-pk', PK);
         await page.click('#ts-sign');
-        await page.waitForSelector('#ts-output', { state: 'visible' });
-        const raw = await page.inputValue('#ts-raw');
-        assert.ok(await page.isDisabled('#ts-curl-copy'));
-        assert.ok((await page.inputValue('#ts-curl')).includes(raw));
-        await page.fill('#ts-rpc', 'ftp://x');
-        assert.match(await text('#ts-rpc-error'), /http/);
+        await page.waitForSelector('.ts-output', { state: 'visible' });
+        const raw = await page.inputValue('.ts-raw');
+        assert.ok(await page.isDisabled('.ts-curl-copy'));
+        assert.ok((await page.inputValue('.ts-curl')).includes(raw));
+        await page.fill('.ts-rpc', 'ftp://x');
+        assert.match(await text('.ts-rpc-error'), /http/);
 
         // A quote in the URL must not end the shell string.
-        await page.fill('#ts-rpc', `http://127.0.0.1:${rpc.address().port}/key?a=';echo$IFS'pwned&b=1`);
-        await page.click('#ts-curl-copy');
+        await page.fill('.ts-rpc', `http://127.0.0.1:${rpc.address().port}/key?a=';echo$IFS'pwned&b=1`);
+        await page.click('.ts-curl-copy');
         await page.waitForSelector('#toast.show');
         const command = await page.evaluate(() => navigator.clipboard.readText());
         const { stdout } = await promisify(execFile)('/bin/sh', ['-c', command]);
