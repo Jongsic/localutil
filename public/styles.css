@@ -1254,3 +1254,29 @@ input[type="checkbox"]:focus-visible { box-shadow: 0 0 0 3px var(--primary-ring)
     padding-top: 6px;
     border-top: 1px dashed var(--border-color);
 }
+
+/* ------------------------------------------------------------
+   Transaction tools (tx-core.js components)
+   ------------------------------------------------------------ */
+.tx-kv {
+    display: flex;
+    gap: 14px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border-color);
+    align-items: flex-start;
+}
+.tx-kv:last-child { border-bottom: 0; }
+.tx-kv-key { flex: 0 0 150px; color: var(--text-muted); font-weight: 600; overflow-wrap: anywhere; }
+.tx-kv-arg { font-family: var(--font-mono); font-weight: 400; padding-left: 12px; }
+.tx-kv-val { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tx-kv-data { font-family: var(--font-mono); word-break: break-all; white-space: pre-wrap; max-height: 220px; overflow-y: auto; }
+.tx-kv-note { color: var(--text-muted); }
+.tx-callout { padding: 11px 14px; border-radius: var(--r-sm); line-height: 1.5; border: 1px solid; }
+.tx-callout.warn { border-color: var(--warning); color: var(--warning); background: color-mix(in srgb, var(--warning) 10%, transparent); }
+.tx-callout.error { border-color: var(--danger); color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.tx-callout.ok { border-color: var(--success); color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
+.tx-callout.info { border-color: var(--primary); color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); }
+@media (max-width: 560px) {
+    .tx-kv { flex-wrap: wrap; gap: 4px 14px; }
+    .tx-kv-key { flex-basis: 100%; }
+}

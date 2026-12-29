@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+    <title>Offline Ethereum Transaction Signer — LocalUtil</title>
+    <!-- social / favicon -->
+    <meta name="description" content="Sign an EIP-1559 or legacy transaction for any EVM chain with a private key or a Ledger and get the raw signed hex, without broadcasting it. Runs 100% in your browser — keys never leave your machine.">
+    <link rel="canonical" href="https://jongsic.github.io/localutil/tx-sign.html">
+    <link rel="icon" href="favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" href="favicon.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="LocalUtil">
+    <meta property="og:title" content="Offline Ethereum Transaction Signer — LocalUtil">
+    <meta property="og:description" content="Sign an EIP-1559 or legacy transaction for any EVM chain with a private key or a Ledger and get the raw signed hex, without broadcasting it. Runs 100% in your browser — keys never leave your machine.">
+    <meta property="og:image" content="https://jongsic.github.io/localutil/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:url" content="https://jongsic.github.io/localutil/tx-sign.html">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://jongsic.github.io/localutil/og.png">
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Offline Ethereum Transaction Signer","url":"https://jongsic.github.io/localutil/tx-sign.html","description":"Sign an EIP-1559 or legacy transaction for any EVM chain with a private key or a Ledger and get the raw signed hex, without broadcasting it. Runs 100% in your browser — keys never leave your machine.","applicationCategory":"DeveloperApplication","operatingSystem":"Any","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"isPartOf":{"@type":"WebSite","name":"LocalUtil","url":"https://jongsic.github.io/localutil/"}}</script>
+    <!-- /social -->
+    <script src="theme-init.js"></script>
+    <link rel="stylesheet" href="styles.css">
+    <script src="vendor/ethers.umd.min.js"></script>
+    <script src="abis.js"></script>
+    <script src="tx-core.js"></script>
+    <script src="ledger.js"></script>
+    <style>
+        .ts-col { display: flex; flex-direction: column; gap: 16px; }
+        .ts-form { display: flex; flex-direction: column; gap: 14px; }
+        .ts-form textarea { flex: none; }
+        .ts-form .input-group select { width: auto; flex: none; }
+        .ts-form .input-group input { flex: 1; min-width: 0; }
+        .ts-error { color: var(--danger); }
+        .ts-error:empty, .ts-hint:empty { display: none; }
+        #ts-confirm:disabled, #ts-sign:disabled, #ts-curl-copy:disabled { background: var(--bg-subtle); border-color: var(--border-color); color: var(--text-faint); cursor: not-allowed; transform: none; }
+        .ts-missing > label, #ts-left-names span {
+            align-self: flex-start;
+            padding: 1px 7px;
+            border-radius: var(--r-xs);
+            color: var(--warning);
+            background: color-mix(in srgb, var(--warning) 15%, transparent);
+            font-weight: 600;
+        }
+        .ts-link { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+        .ts-state { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text-muted); }
+        .ts-state::before { content: ''; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--text-faint); }
+        .ts-state.on { color: var(--success); }
+        .ts-state.on::before { background: var(--success); border-color: var(--success); }
+        #ts-kind { align-self: flex-start; }
+        .ts-hint { color: var(--text-muted); }
+        .ts-banner { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+        .ts-stack { display: flex; flex-direction: column; gap: 10px; }
+        .ts-stack:empty, [hidden] { display: none !important; }
+        #ts-decode { text-decoration: none; }
+        #ts-raw { min-height: 150px; word-break: break-all; }
+    </style>
+</head>
+
+<body>
+    <div class="app-container">
+        <aside class="sidebar" id="app-sidebar"></aside>
+
+        <main class="main-content">
+            <header class="topbar" id="app-topbar">
+                <div class="topbar-title">
+                    <h1 id="current-tool-title">Sign Transaction</h1>
+                    <p id="current-tool-desc" class="topbar-desc">Sign an EVM transaction offline with a private key or a Ledger and get the raw hex to broadcast elsewhere — share the unsigned fields as a link</p>
+                </div>
+            </header>
+
+            <div class="tools-container">
+                <section class="tool-section active">
+                    <div class="tool-shell">
+                        <div class="tx-callout warn" id="ts-link-warn" hidden></div>
+                        <div>
+                            <div class="ts-col" id="ts-form">
+                                <div class="card ts-form">
+                                    <div>
+                                        <div class="card-title">Transaction</div>
+                                        <div class="card-subtitle" style="margin-bottom:0">Nothing is looked up on a chain, so the nonce, gas and fees have to be entered here.</div>
+                                    </div>
+                                    <div class="form-grid">
+                                <div class="field-group" data-field="ts-chainId">
+                                    <label for="ts-chainId">Chain ID</label>
+                                    <input list="ts-chains" type="text" class="mono" id="ts-chainId" placeholder="e.g. 1" autocomplete="off" spellcheck="false"><datalist id="ts-chains"></datalist>
+                                    <div class="ts-hint" id="ts-chainId-hint"></div>
+                                    <div class="ts-error" id="ts-chainId-error"></div>
+                                </div>
+                                <div class="field-group" data-field="ts-type">
+                                    <label for="ts-type">Transaction type</label>
+                                    <select id="ts-type"><option value="2">EIP-1559 (type 2)</option><option value="0">Legacy (type 0)</option></select>
+                                    <div class="ts-error" id="ts-type-error"></div>
+                                </div>
+                                    </div>
+                                <div class="field-group" data-field="ts-to">
+                                    <label for="ts-to">To address</label>
+                                    <input type="text" class="mono" id="ts-to" placeholder="0x…" autocomplete="off" spellcheck="false">
+                                    <div class="ts-error" id="ts-to-error"></div>
+                                </div>
+                                    <div class="checkbox-field">
+                                        <input type="checkbox" id="ts-deploy">
+                                        <label for="ts-deploy">Deploy a contract (no recipient)</label>
+                                    </div>
+                                <div class="field-group" data-field="ts-value">
+                                    <label for="ts-value">Value</label>
+                                    <div class="input-group"><input type="text" class="mono" id="ts-value" placeholder="0" autocomplete="off" spellcheck="false"><select id="ts-value-unit" aria-label="Unit" data-i18n-skip><option value="18" selected>ETH</option><option value="9">gwei</option><option value="0">wei</option></select></div>
+                                    <div class="ts-error" id="ts-value-error"></div>
+                                </div>
+                                <div class="field-group" data-field="ts-data">
+                                    <label for="ts-data">Data</label>
+                                    <textarea id="ts-data" class="mono" rows="4" placeholder="0x…" spellcheck="false"></textarea>
+                                    <div class="ts-error" id="ts-data-error"></div>
+                                </div>
+                                    <div class="form-grid">
+                                <div class="field-group" data-field="ts-nonce">
+                                    <label for="ts-nonce">Nonce</label>
+                                    <input type="text" class="mono" id="ts-nonce" placeholder="e.g. 0" autocomplete="off" spellcheck="false">
+                                    <div class="ts-error" id="ts-nonce-error"></div>
+                                </div>
+                                <div class="field-group" data-field="ts-gasLimit">
+                                    <label for="ts-gasLimit">Gas limit</label>
+                                    <input type="text" class="mono" id="ts-gasLimit" placeholder="e.g. 21000" autocomplete="off" spellcheck="false">
+                                    <div class="ts-error" id="ts-gasLimit-error"></div>
+                                </div>
+                                <div class="field-group" data-field="ts-maxFeePerGas">
+                                    <label for="ts-maxFeePerGas">Max fee per gas</label>
+                                    <div class="input-group"><input type="text" class="mono" id="ts-maxFeePerGas" placeholder="e.g. 30" autocomplete="off" spellcheck="false"><select id="ts-maxFeePerGas-unit" aria-label="Unit" data-i18n-skip><option value="18">ETH</option><option value="9" selected>gwei</option><option value="0">wei</option></select></div>
+                                    <div class="ts-error" id="ts-maxFeePerGas-error"></div>
+                                </div>
+                                <div class="field-group" data-field="ts-maxPriorityFeePerGas">
+                                    <label for="ts-maxPriorityFeePerGas">Max priority fee per gas</label>
+                                    <div class="input-group"><input type="text" class="mono" id="ts-maxPriorityFeePerGas" placeholder="e.g. 1" autocomplete="off" spellcheck="false"><select id="ts-maxPriorityFeePerGas-unit" aria-label="Unit" data-i18n-skip><option value="18">ETH</option><option value="9" selected>gwei</option><option value="0">wei</option></select></div>
+                                    <div class="ts-error" id="ts-maxPriorityFeePerGas-error"></div>
+                                </div>
+                                <div class="field-group" data-field="ts-gasPrice">
+                                    <label for="ts-gasPrice">Gas price</label>
+                                    <div class="input-group"><input type="text" class="mono" id="ts-gasPrice" placeholder="e.g. 30" autocomplete="off" spellcheck="false"><select id="ts-gasPrice-unit" aria-label="Unit" data-i18n-skip><option value="18">ETH</option><option value="9" selected>gwei</option><option value="0">wei</option></select></div>
+                                    <div class="ts-error" id="ts-gasPrice-error"></div>
+                                </div>
+                                    </div>
+                                <div class="field-group" data-field="ts-from">
+                                    <label for="ts-from">Expected signer (optional)</label>
+                                    <input type="text" class="mono" id="ts-from" placeholder="0x… — signing with any other address is refused" autocomplete="off" spellcheck="false">
+                                    <div class="ts-error" id="ts-from-error"></div>
+                                </div>
+                                    <div class="flex-row wrap gap-1">
+                                        <button type="button" class="btn btn-primary" id="ts-confirm">Confirm</button>
+                                        <button type="button" class="btn btn-ghost" id="ts-clear">Clear</button>
+                                    </div>
+                                    <div class="field-hint" id="ts-left">
+                                        <span>Still needed:</span> <span id="ts-left-names"></span>
+                                    </div>
+                                    <div class="field-hint">Confirming shows the review and puts the transaction into the page address, ready to share. The private key is never part of it.</div>
+                                </div>
+                            </div>
+                            <div class="ts-col" id="ts-check" hidden>
+                                <div class="tx-callout info ts-banner">
+                                    <span id="ts-banner-text"></span>
+                                    <div class="flex-row wrap gap-1">
+                                        <button type="button" class="btn btn-small" id="ts-share">Copy link</button>
+                                        <button type="button" class="btn btn-small" id="ts-edit">Edit transaction</button>
+                                    </div>
+                                </div>
+                                <div class="card">
+                                    <div class="card-title">Review</div>
+                                    <div class="ts-stack" id="ts-review"></div>
+                                </div>
+                                <div class="card ts-form">
+                                    <div class="card-title" style="margin-bottom:0">Signer</div>
+                                    <div class="segmented" id="ts-kind">
+                                        <button type="button" class="active" data-kind="pk">Private key</button>
+                                        <button type="button" data-kind="ledger">Ledger</button>
+                                        <button type="button" data-kind="metamask">MetaMask</button>
+                                    </div>
+                                    <div class="field-group" id="ts-panel-pk">
+                                        <label for="ts-pk">Private key</label>
+                                        <div class="input-group">
+                                            <input type="password" class="mono" id="ts-pk" placeholder="32-byte hex, with or without 0x" autocomplete="off" spellcheck="false">
+                                            <button type="button" class="btn" id="ts-pk-show">Show</button>
+                                        </div>
+                                        <div class="field-hint">The key stays in this tab. It is not stored and is gone after a reload.</div>
+                                        <div class="ts-error" id="ts-pk-error"></div>
+                                    </div>
+                                    <div class="ts-stack" id="ts-panel-ledger" hidden>
+                                        <div class="field-hint">Plug in the Ledger, unlock it and open the Ethereum app. Every EVM chain is signed with that app.</div>
+                                        <div class="ts-link">
+                                            <span class="ts-state" id="ts-ledger-state" role="status">Not connected</span>
+                                            <button type="button" class="btn" id="ts-ledger-connect">Connect Ledger</button>
+                                            <button type="button" class="btn" id="ts-ledger-disconnect" hidden>Disconnect</button>
+                                        </div>
+                                        <div class="tx-callout warn" id="ts-ledger-old" hidden>This Ethereum app is older than 1.22.3, which fixed known signing flaws. Update it in Ledger Wallet.</div>
+                                        <div class="form-grid" id="ts-ledger-pick" hidden>
+                                            <div class="field-group">
+                                                <label for="ts-scheme">Derivation path</label>
+                                                <select id="ts-scheme">
+                                                    <option value="live">Ledger Wallet (Ledger Live)</option>
+                                                    <option value="bip44">BIP44 standard</option>
+                                                    <option value="legacy">Legacy (MEW, MyCrypto)</option>
+                                                    <option value="custom">Custom</option>
+                                                </select>
+                                            </div>
+                                            <div class="field-group" id="ts-account-row">
+                                                <label for="ts-account">Account</label>
+                                                <select id="ts-account" class="mono" data-i18n-skip></select>
+                                            </div>
+                                            <div class="field-group" id="ts-path-row" hidden>
+                                                <label for="ts-path">Path</label>
+                                                <div class="input-group">
+                                                    <input type="text" class="mono" id="ts-path" value="m/44'/60'/0'/0/0" autocomplete="off" spellcheck="false">
+                                                    <button type="button" class="btn" id="ts-path-read">Read address</button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="ts-hint" id="ts-ledger-status" aria-live="polite"></div>
+                                        <div class="ts-error" id="ts-ledger-error"></div>
+                                        <div class="tx-callout warn" id="ts-ledger-blind" hidden></div>
+                                    </div>
+                                    <div class="ts-stack" id="ts-panel-metamask" hidden>
+                                        <div class="tx-callout warn">MetaMask does not hand back a signed raw transaction. Once you approve it there, it is really sent to the network. The nonce, gas and fees can also change in the wallet.</div>
+                                        <div class="ts-link">
+                                            <span class="ts-state" id="ts-mm-state" role="status">Not connected</span>
+                                            <button type="button" class="btn" id="ts-mm-connect">Connect MetaMask</button>
+                                            <button type="button" class="btn" id="ts-mm-disconnect" hidden>Disconnect</button>
+                                        </div>
+                                        <div class="ts-hint" id="ts-mm-status" aria-live="polite"></div>
+                                        <div class="ts-error" id="ts-mm-error"></div>
+                                    </div>
+                                    <div id="ts-signer"></div>
+                                    <button type="button" class="btn btn-primary" id="ts-sign">Sign transaction</button>
+                                    <div class="tx-callout error" id="ts-sign-error" hidden></div>
+                                </div>
+                                <div class="card ts-form" id="ts-output" hidden>
+                                    <div class="card-title">Signed raw transaction</div>
+                                    <div class="tx-callout ok">Decoded again and checked: the signer and every field match the review. It has not been broadcast.</div>
+                                    <textarea id="ts-raw" class="mono" readonly aria-label="Signed raw transaction"></textarea>
+                                    <div class="flex-row wrap gap-1">
+                                        <button type="button" class="btn btn-primary" id="ts-copy">Copy raw transaction</button>
+                                        <a class="btn" id="ts-decode" target="_blank" rel="noopener">Open in decoder</a>
+                                    </div>
+                                    <div id="ts-hash"></div>
+                                    <div class="field-group">
+                                        <label for="ts-rpc">Send it from a terminal</label>
+                                        <input type="text" class="mono" id="ts-rpc" placeholder="RPC URL, e.g. https://…" autocomplete="off" spellcheck="false">
+                                        <div class="ts-error" id="ts-rpc-error"></div>
+                                        <textarea id="ts-curl" class="mono" rows="5" readonly aria-label="Command that sends the transaction"></textarea>
+                                        <div class="field-hint">Running this command broadcasts the transaction. This page only writes it and never connects to the RPC.</div>
+                                        <button type="button" class="btn" id="ts-curl-copy" style="align-self:flex-start">Copy command</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <!-- Outside the review: what was sent stays sent, whatever is edited next -->
+                        <div class="card ts-stack" id="ts-sent" hidden>
+                            <div class="card-title" style="margin-bottom:0">Sent with MetaMask</div>
+                            <div class="ts-stack" id="ts-sent-note" aria-live="polite"></div>
+                            <div id="ts-sent-rows"></div>
+                            <button type="button" class="btn" id="ts-sent-check" style="align-self:flex-start" hidden>Check again</button>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <div id="toast" class="toast">Copied to clipboard!</div>
+
+    <script src="app.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const X = window.TxCore;
+            const $ = id => document.getElementById('ts-' + id);
+            const TEXT_FIELDS = ['chainId', 'to', 'value', 'data', 'nonce', 'gasLimit', 'maxFeePerGas', 'maxPriorityFeePerGas', 'gasPrice', 'from'];
+            const AMOUNTS = { value: '18', maxFeePerGas: '9', maxPriorityFeePerGas: '9', gasPrice: '9' }; // default unit
+            const LINK_KEYS = [...TEXT_FIELDS, 'type', 'deploy'];
+            const touched = new Set();
+            let reviewing = false; // the page shows either the form or the review
+            let linkRun = 0; // bumped by every link load, so a stale one is dropped
+            let signRun = 0; // bumped by every change, so a late signature is dropped
+
+            X.CHAINS.forEach(([name], id) => {
+                const o = X.el('option', '', name);
+                o.value = id;
+                $('chains').appendChild(o);
+            });
+
+            // --- Fields → transaction ---------------------------------------
+            const unit = name => Number($(name + '-unit').value);
+            const need = name => {
+                const s = $(name).value.trim();
+                if (!s) throw new Error('Required.');
+                return s;
+            };
+            const amount = name => X.parseAmount(need(name), unit(name));
+            const address = s => {
+                if (!/^0x[0-9a-f]{40}$/i.test(s)) throw new Error('Enter a 20-byte address starting with 0x.');
+                try { return ethers.getAddress(s); }
+                catch (e) { throw new Error('The address checksum does not match — check for a typo.'); }
+            };
+            const PARSERS = {
+                chainId() {
+                    const id = X.parseInteger(need('chainId'));
+                    if (id === 0n) throw new Error('The chain ID must be greater than 0.');
+                    return id;
+                },
+                type: () => Number($('type').value),
+                to: () => $('deploy').checked ? null : address(need('to')),
+                value: () => amount('value'),
+                data() {
+                    const s = $('data').value.replace(/\s+/g, '').replace(/^0x/i, '').toLowerCase();
+                    if (!/^[0-9a-f]*$/.test(s)) throw new Error('Data must be hex.');
+                    if (s.length % 2) throw new Error('The hex has an odd number of characters.');
+                    if (!s && $('deploy').checked) throw new Error('A deployment needs the contract bytecode.');
+                    return '0x' + s;
+                },
+                nonce() {
+                    const n = X.parseInteger(need('nonce'));
+                    if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('The nonce is too large.');
+                    return Number(n);
+                },
+                gasLimit() {
+                    const n = X.parseInteger(need('gasLimit'));
+                    if (n === 0n) throw new Error('The gas limit must be greater than 0.');
+                    return n;
+                },
+                maxFeePerGas: () => amount('maxFeePerGas'),
+                maxPriorityFeePerGas() {
+                    const tip = amount('maxPriorityFeePerGas');
+                    let max = null;
+                    try { max = amount('maxFeePerGas'); } catch (e) { /* reported on its own field */ }
+                    if (max !== null && tip > max) throw new Error('The priority fee cannot be higher than the max fee.');
+                    return tip;
+                },
+                gasPrice: () => amount('gasPrice'),
+                from: () => $('from').value.trim() ? address($('from').value.trim()) : null,
+            };
+            const isLegacy = () => $('type').value === '0';
+            const activeFields = () => ['chainId', 'type', 'to', 'value', 'data', 'nonce', 'gasLimit',
+                ...(isLegacy() ? ['gasPrice'] : ['maxFeePerGas', 'maxPriorityFeePerGas']), 'from'];
+
+            // { tx, errors } — tx is null while any field is invalid
+            function readForm() {
+                const tx = {}, errors = {};
+                activeFields().forEach(name => {
+                    try { tx[name] = PARSERS[name](); }
+                    catch (e) { errors[name] = e.message; }
+                });
+                return { tx: Object.keys(errors).length ? null : tx, errors };
+            }
+
+            const maxFeeOf = tx => tx.gasLimit * (tx.type === 0 ? tx.gasPrice : tx.maxFeePerGas);
+
+            function intrinsicGas(tx) {
+                let gas = tx.to ? 21000n : 53000n;
+                for (const b of ethers.getBytes(tx.data)) gas += b ? 16n : 4n;
+                return gas;
+            }
+
+            // --- Rendering ---------------------------------------------------
+            const enableSign = () => { $('sign').disabled = kind !== 'pk' && !connected(); };
+
+            function changed() {
+                signRun++;
+                $('output').hidden = true;
+                $('raw').value = '';
+                $('sign-error').hidden = true;
+                enableSign();
+                render();
+            }
+
+            function render() {
+                const { tx, errors } = readForm();
+                [...TEXT_FIELDS, 'type'].forEach(name => {
+                    const msg = touched.has(name) && errors[name] || '';
+                    $(name + '-error').textContent = msg;
+                    $(name).classList.toggle('error', !!msg);
+                });
+                const show = (name, on) => { document.querySelector('[data-field="ts-' + name + '"]').hidden = !on; };
+                show('gasPrice', isLegacy());
+                show('maxFeePerGas', !isLegacy());
+                show('maxPriorityFeePerGas', !isLegacy());
+                show('to', !$('deploy').checked);
+
+                let id = null;
+                try { id = PARSERS.chainId(); } catch (e) { /* no hint yet */ }
+                const symbol = id === null ? 'ETH' : X.chainSymbol(id) || 'coin';
+                $('chainId-hint').textContent = id === null ? '' : X.chainName(id) || 'Not in the built-in chain list — double-check the ID.';
+                Object.keys(AMOUNTS).forEach(name => { $(name + '-unit').options[0].textContent = symbol; });
+
+                const label = name => X.el('span', '', document.querySelector('label[for="ts-' + name + '"]').textContent);
+                $('confirm').disabled = !tx;
+                document.querySelectorAll('[data-field]').forEach(f => {
+                    f.classList.toggle('ts-missing', f.dataset.field.slice(3) in errors);
+                });
+                $('left').hidden = !!tx;
+                $('left-names').replaceChildren(...Object.keys(errors).flatMap((name, i) => i ? [' ', label(name)] : [label(name)]));
+
+                renderBlindNote(tx);
+
+                const box = $('review');
+                box.replaceChildren();
+                if (!reviewing) return;
+                if (!tx) {
+                    // The form is out of sight, so its problems are listed here.
+                    const list = X.el('div');
+                    Object.entries(errors).forEach(([name, msg]) => {
+                        list.appendChild(X.row(label(name).textContent, '', { note: msg }));
+                    });
+                    box.append(X.callout('error', 'The link is missing something or has a value that cannot be used. Press Edit to fix it.'), list);
+                    return;
+                }
+                const coin = v => X.formatAmount(v, 18) + ' ' + symbol;
+                const gwei = v => X.formatAmount(v, 9) + ' gwei';
+                if (!tx.to) box.appendChild(X.callout('warn', 'This deploys a new contract.'));
+                if (tx.gasLimit < intrinsicGas(tx)) {
+                    box.appendChild(X.callout('warn', 'The gas limit is below what this transaction costs before running any code on Ethereum, so it would be rejected there.'));
+                }
+                const rows = X.el('div');
+                rows.append(
+                    ...(tx.from ? [X.row('Expected signer', tx.from, { copy: true, note: 'Signing with any other address is refused.' })] : []),
+                    X.row('Network', [X.chainName(tx.chainId), '(' + tx.chainId + ')'].filter(Boolean).join(' ')),
+                    tx.to ? X.row('To address', tx.to, { copy: true }) : X.row('To address', '', { note: 'Contract creation' }),
+                    X.row('Value', coin(tx.value)),
+                    ...X.calldataRows(tx.data),
+                    X.row('Nonce', tx.nonce),
+                    X.row('Gas limit', tx.gasLimit),
+                    ...(tx.type === 0
+                        ? [X.row('Gas price', gwei(tx.gasPrice))]
+                        : [X.row('Max fee per gas', gwei(tx.maxFeePerGas)), X.row('Max priority fee per gas', gwei(tx.maxPriorityFeePerGas))]),
+                    X.row('Highest possible fee', coin(maxFeeOf(tx))),
+                    X.row('Value + highest fee', coin(tx.value + maxFeeOf(tx)), { note: 'The signer needs at least this balance.' }),
+                );
+                box.appendChild(rows);
+            }
+
+            // --- Signers -----------------------------------------------------
+            // A signer is { address, sign(ethers.Transaction) → signed raw hex }.
+            function privateKeySigner() {
+                const hex = $('pk').value.replace(/\s+/g, '').replace(/^0x/i, '');
+                if (!hex) throw new Error('Enter a private key.');
+                if (!/^[0-9a-f]{64}$/i.test(hex)) throw new Error('A private key is 64 hex characters.');
+                let key;
+                try { key = new ethers.SigningKey('0x' + hex); key.publicKey; }
+                catch (e) { throw new Error('This is not a valid secp256k1 private key.'); }
+                return {
+                    address: ethers.computeAddress(key.publicKey),
+                    async sign(tx) {
+                        tx.signature = key.sign(tx.unsignedHash);
+                        return tx.serialized;
+                    },
+                };
+            }
+
+            // --- Ledger ---
+            const SCHEMES = {
+                live: n => "m/44'/60'/" + n + "'/0/0",
+                bip44: n => "m/44'/60'/0'/0/" + n,
+                legacy: n => "m/44'/60'/0'/" + n,
+            };
+            const ACCOUNTS = 10; // read per scheme
+            let kind = 'pk';
+            // account: { path, address }; addresses: path → address, for this connection
+            const ledger = { link: null, blindSigning: false, account: null, addresses: new Map(), busy: false };
+
+            function ledgerSigner() {
+                const { link, account } = ledger;
+                if (!link || !account) throw new Error('Connect a Ledger and choose an account first.');
+                return {
+                    address: account.address,
+                    async sign(tx) {
+                        $('ledger-status').textContent = 'Compare every detail with the review, then approve on the Ledger.';
+                        try {
+                            const { r, s } = await link.signTransaction(account.path, tx.unsignedSerialized);
+                            const signature = [0, 1].map(yParity => ethers.Signature.from({ r, s, yParity }))
+                                .find(sig => ethers.recoverAddress(tx.unsignedHash, sig) === account.address);
+                            if (!signature) throw new Error('The signature is not from the chosen account. Reconnect the Ledger and try again.');
+                            tx.signature = signature;
+                            return tx.serialized;
+                        } finally {
+                            $('ledger-status').textContent = '';
+                        }
+                    },
+                };
+            }
+
+            const connected = () => kind === 'ledger' ? !!(ledger.link && ledger.account) : !!wallet.address;
+
+            // id: 'ledger' or 'mm'
+            function showConnection(id, on) {
+                $(id + '-state').textContent = on ? 'Connected' : 'Not connected';
+                $(id + '-state').classList.toggle('on', on);
+                $(id + '-connect').hidden = on;
+                $(id + '-disconnect').hidden = !on;
+            }
+
+            function setAccount(account) {
+                ledger.account = account;
+                changed();
+                renderSigner(false);
+            }
+
+            async function readAddress(path) {
+                if (!ledger.addresses.has(path)) ledger.addresses.set(path, await ledger.link.getAddress(path));
+                return ledger.addresses.get(path);
+            }
+
+            // Runs one conversation with the device at a time, with the controls off.
+            async function withLedger(status, work) {
+                if (ledger.busy) return;
+                ledger.busy = true;
+                const controls = ['ledger-connect', 'ledger-disconnect', 'scheme', 'account', 'path-read'];
+                controls.forEach(id => { $(id).disabled = true; });
+                $('ledger-error').textContent = '';
+                $('ledger-status').textContent = status;
+                try { await work(); }
+                catch (e) { $('ledger-error').textContent = e.shortMessage || e.message; }
+                finally {
+                    ledger.busy = false;
+                    controls.forEach(id => { $(id).disabled = false; });
+                    $('ledger-status').textContent = '';
+                }
+            }
+
+            function showScheme(scheme) {
+                $('scheme').value = scheme;
+                $('account-row').hidden = scheme === 'custom';
+                $('path-row').hidden = scheme !== 'custom';
+            }
+
+            async function listAccounts(scheme, wanted) {
+                showScheme(scheme);
+                setAccount(null);
+                $('account').replaceChildren();
+                if (scheme === 'custom') return;
+                for (let n = 0; n < ACCOUNTS; n++) {
+                    const path = SCHEMES[scheme](n);
+                    const address = await readAddress(path);
+                    const o = X.el('option', '', n + ' · ' + address);
+                    o.value = path;
+                    $('account').appendChild(o);
+                    if (wanted ? address === wanted : n === 0) {
+                        o.selected = true;
+                        setAccount({ path, address });
+                    }
+                }
+            }
+
+            // A transaction that names its signer decides the account.
+            async function pickAccounts() {
+                const { tx } = readForm();
+                const wanted = tx && tx.from;
+                if (!wanted) { await listAccounts('live'); return; }
+                for (const scheme of Object.keys(SCHEMES)) {
+                    await listAccounts(scheme, wanted);
+                    if (ledger.account) return;
+                }
+                await listAccounts('live');
+                throw new Error('The expected signer is not among the first accounts of this Ledger. If it uses another path, choose Custom.');
+            }
+
+            const connectLedger = () => withLedger('Reading accounts from the Ledger…', async () => {
+                if (ledger.link) ledger.link.close();
+                const link = await window.LedgerEth.connect();
+                ledger.link = link;
+                ledger.addresses.clear();
+                link.onclose = () => {
+                    if (ledger.link !== link) return;
+                    ledger.link = null;
+                    showConnection('ledger', false);
+                    $('ledger-pick').hidden = true;
+                    $('ledger-old').hidden = true;
+                    setAccount(null);
+                };
+                try {
+                    const { blindSigning, version } = await link.getConfig();
+                    ledger.blindSigning = blindSigning;
+                    const [major, minor, patch] = version;
+                    $('ledger-old').hidden = major * 1e6 + minor * 1e3 + patch >= 1022003;
+                    await readAddress(SCHEMES.live(0));
+                } catch (e) { link.close(); throw e; }
+                showConnection('ledger', true);
+                $('ledger-pick').hidden = false;
+                await pickAccounts();
+            });
+
+            function renderBlindNote(tx) {
+                const call = kind === 'ledger' && ledger.link && tx && tx.data !== '0x';
+                $('ledger-blind').hidden = !call;
+                if (call) {
+                    $('ledger-blind').textContent = ledger.blindSigning
+                        ? 'The Ledger may not be able to explain this contract call on its screen. Check at least the address, the amount and the network there.'
+                        : 'Blind signing is off in the Ethereum app, so the Ledger may refuse this contract call. It can be turned on in the settings of the app.';
+                }
+            }
+
+            // --- MetaMask ---
+            // Everything goes through the wallet's own connection; the page
+            // itself makes no request. A wallet signer has send() instead of sign().
+            const wallet = { provider: null, address: null, sending: false, left: false, wired: new Set() };
+            const announced = [];
+            window.addEventListener('eip6963:announceProvider', e => { if (e.detail && e.detail.info) announced.push(e.detail); });
+            window.dispatchEvent(new Event('eip6963:requestProvider'));
+            const findMetaMask = () => (announced.find(d => /^io\.metamask(\.|$)/.test(d.info.rdns)) || {}).provider
+                || (window.ethereum && window.ethereum.isMetaMask ? window.ethereum : null);
+
+            function walletError(e) {
+                const code = e && e.code;
+                if (code === 4001) return 'Rejected in MetaMask.';
+                if (code === -32002) return 'A request is already waiting in MetaMask. Open it and answer there.';
+                if (code === 4902) return 'MetaMask does not have this network yet. Add it there, then try again.';
+                return (e && e.message) || 'MetaMask returned an unknown error.';
+            }
+
+            function setWalletAccount(accounts) {
+                wallet.address = accounts && accounts[0] ? ethers.getAddress(accounts[0]) : null;
+                showConnection('mm', !!wallet.address);
+                if (wallet.left && wallet.address) { wallet.address = null; showConnection('mm', false); }
+                if (kind !== 'metamask') return;
+                if (!wallet.sending) changed();
+                renderSigner(false);
+            }
+
+            function useProvider(provider) {
+                wallet.provider = provider;
+                if (!provider.on || wallet.wired.has(provider)) return;
+                wallet.wired.add(provider);
+                // Also fires, with no accounts, when access is removed in MetaMask.
+                provider.on('accountsChanged', setWalletAccount);
+            }
+
+            // Access granted on an earlier visit still holds; this asks without a prompt.
+            async function resumeWallet() {
+                const provider = findMetaMask();
+                if (!provider || wallet.address || wallet.left) return;
+                try {
+                    const accounts = await provider.request({ method: 'eth_accounts' });
+                    if (!accounts.length || wallet.address || wallet.left) return;
+                    useProvider(provider);
+                    setWalletAccount(accounts);
+                } catch (e) { /* stays not connected */ }
+            }
+
+            // Gives the access back, so connecting again lets the account be chosen.
+            async function disconnectWallet() {
+                const { provider } = wallet;
+                wallet.left = true;
+                $('mm-error').textContent = '';
+                setWalletAccount([]);
+                try { await provider.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }); }
+                catch (e) { /* not supported: forgotten by this page only */ }
+            }
+
+            async function connectWallet() {
+                $('mm-error').textContent = '';
+                const provider = findMetaMask();
+                if (!provider) { $('mm-error').textContent = 'MetaMask was not found in this browser.'; return; }
+                $('mm-connect').disabled = true;
+                $('mm-status').textContent = 'Approve the connection in MetaMask.';
+                try {
+                    const accounts = await provider.request({ method: 'eth_requestAccounts' });
+                    wallet.left = false;
+                    useProvider(provider);
+                    setWalletAccount(accounts);
+                } catch (e) {
+                    $('mm-error').textContent = walletError(e);
+                } finally {
+                    $('mm-connect').disabled = false;
+                    $('mm-status').textContent = '';
+                }
+            }
+
+            function metamaskSigner() {
+                const { provider, address } = wallet;
+                if (!provider || !address) throw new Error('Connect MetaMask first.');
+                return { address, send: tx => sendWithWallet(provider, address, tx) };
+            }
+
+            async function sendWithWallet(provider, address, tx) {
+                const request = (method, params = []) => provider.request({ method, params });
+                const chain = ethers.toQuantity(tx.chainId);
+                const onChain = async () => BigInt(await request('eth_chainId')) === tx.chainId;
+                if (!await onChain()) {
+                    $('mm-status').textContent = 'Switch to the network of this transaction in MetaMask.';
+                    await request('wallet_switchEthereumChain', [{ chainId: chain }]);
+                    if (!await onChain()) throw new Error('MetaMask is on another network, so nothing was sent.');
+                }
+                const [active] = await request('eth_accounts');
+                if (!active || ethers.getAddress(active) !== address) throw new Error('The account in MetaMask changed, so nothing was sent.');
+                $('mm-status').textContent = 'Compare every detail with the review, then approve in MetaMask. Approving sends it.';
+                const q = ethers.toQuantity;
+                const hash = await request('eth_sendTransaction', [{
+                    from: address, ...(tx.to ? { to: tx.to } : {}), value: q(tx.value), data: tx.data,
+                    chainId: chain, type: q(tx.type), nonce: q(tx.nonce), gas: q(tx.gasLimit),
+                    ...(tx.type === 0 ? { gasPrice: q(tx.gasPrice) }
+                        : { maxFeePerGas: q(tx.maxFeePerGas), maxPriorityFeePerGas: q(tx.maxPriorityFeePerGas) }),
+                }]);
+                watchSent({ request, hash, tx: { ...tx, from: address } });
+            }
+
+            // What the network holds, in the shape the form uses
+            function fromRpc(t) {
+                const type = t.type === undefined ? 0 : Number(t.type);
+                return {
+                    type, from: ethers.getAddress(t.from), to: t.to ? ethers.getAddress(t.to) : null,
+                    value: BigInt(t.value), data: (t.input || t.data || '0x').toLowerCase(),
+                    nonce: Number(t.nonce), gasLimit: BigInt(t.gas),
+                    ...(t.chainId ? { chainId: BigInt(t.chainId) } : {}),
+                    ...(type === 0 ? { gasPrice: BigInt(t.gasPrice) }
+                        : { maxFeePerGas: BigInt(t.maxFeePerGas), maxPriorityFeePerGas: BigInt(t.maxPriorityFeePerGas) }),
+                };
+            }
+
+            // Reads the transaction back through the wallet and lists what differs.
+            let sentRun = 0;
+            async function watchSent(sent) {
+                const run = ++sentRun;
+                const { request, hash, tx } = sent;
+                const note = (...nodes) => $('sent-note').replaceChildren(...nodes);
+                $('sent').hidden = false;
+                $('sent-check').hidden = true;
+                $('sent-check').onclick = () => watchSent(sent);
+                $('sent-rows').replaceChildren(X.row('Transaction hash', hash, { copy: true }));
+                note(X.callout('info', 'Sent. Reading it back through MetaMask to compare it with the review…'));
+                $('sent').scrollIntoView({ block: 'nearest' });
+
+                let actual = null;
+                for (let i = 0; i < 15 && !actual; i++) {
+                    if (i) await new Promise(done => setTimeout(done, 2000));
+                    if (run !== sentRun) return;
+                    try {
+                        const t = await request('eth_getTransactionByHash', [hash]);
+                        if (t) actual = fromRpc(t);
+                    } catch (e) { /* not available yet */ }
+                }
+                if (run !== sentRun) return;
+                if (!actual) {
+                    note(X.callout('warn', 'Sent, but MetaMask could not return the transaction, so it was not compared. The nonce, gas or fees may have changed in the wallet.'));
+                    $('sent-check').hidden = false;
+                    return;
+                }
+
+                const gwei = v => X.formatAmount(v, 9) + ' gwei';
+                const coin = v => X.formatAmount(v, 18) + ' ' + (X.chainSymbol(tx.chainId) || 'coin');
+                const FIELDS = [
+                    ['chainId', 'Chain ID', String, true], ['from', 'From', String, true],
+                    ['to', 'To address', v => v || '—', true], ['value', 'Value', coin, true], ['data', 'Data', String, true],
+                    ['type', 'Transaction type', String], ['nonce', 'Nonce', String], ['gasLimit', 'Gas limit', String],
+                    ['gasPrice', 'Gas price', gwei], ['maxFeePerGas', 'Max fee per gas', gwei],
+                    ['maxPriorityFeePerGas', 'Max priority fee per gas', gwei],
+                ];
+                const show = (v, format) => v === undefined ? '—' : format(v);
+                const diffs = FIELDS.filter(([name]) => !(name === 'chainId' && actual.chainId === undefined)
+                    && String(actual[name]) !== String(tx[name]));
+                if (!diffs.length) { note(X.callout('ok', 'The sent transaction matches the review.')); return; }
+                note(diffs.some(d => d[3])
+                    ? X.callout('error', 'The sent transaction does something other than the review: its recipient, value, data, sender or network is different.')
+                    : X.callout('warn', 'The sent transaction differs from the review. The nonce, gas or fees may have been changed in the wallet.'));
+                diffs.forEach(([name, label, format]) => {
+                    $('sent-rows').appendChild(X.row(label, show(tx[name], format) + ' → ' + show(actual[name], format)));
+                });
+            }
+
+            const currentSigner = () => ({ pk: privateKeySigner, ledger: ledgerSigner, metamask: metamaskSigner })[kind]();
+
+            function renderSigner(showError) {
+                let signer = null, error = '';
+                try { signer = currentSigner(); } catch (e) { error = e.message; }
+                $('signer').replaceChildren(...(signer ? [X.row('Address', signer.address, { copy: true })] : []));
+                if (kind === 'pk') $('pk-error').textContent = showError && error || '';
+                else if (showError && error) $(kind === 'ledger' ? 'ledger-error' : 'mm-error').textContent = error;
+            }
+
+            // Reads the result back with the decoder and compares it with what was reviewed.
+            function verify(raw, tx, signerAddress) {
+                const d = X.decode(raw);
+                const same = d.kind === 'evm' && d.signed && d.from === signerAddress
+                    && ['type', 'chainId', 'to', 'value', 'data', 'nonce', 'gasLimit',
+                        ...(tx.type === 0 ? ['gasPrice'] : ['maxFeePerGas', 'maxPriorityFeePerGas'])]
+                        .every(name => String(d[name]) === String(tx[name]))
+                    && (tx.type === 0 || d.accessList.length === 0);
+                if (!same) throw new Error('The signed transaction does not match the form, so it was discarded.');
+                return d;
+            }
+
+            async function sign() {
+                activeFields().forEach(name => touched.add(name));
+                changed();
+                renderSigner(true);
+                const run = signRun;
+                const { tx } = readForm();
+                const fail = msg => { $('sign-error').textContent = msg; $('sign-error').hidden = false; };
+                if (!tx) { fail('Some transaction fields need attention.'); return; }
+                let signer;
+                try { signer = currentSigner(); } catch (e) { return; }
+                if (tx.from && tx.from !== signer.address) {
+                    fail('The signer address is not the expected signer of this transaction.');
+                    return;
+                }
+                const { from, ...fields } = tx;
+                $('sign').disabled = true;
+                $('ledger-error').textContent = '';
+                if (signer.send) {
+                    if (wallet.sending) { fail('A request is already waiting in MetaMask. Open it and answer there.'); return; }
+                    wallet.sending = true;
+                    $('mm-disconnect').disabled = true;
+                    $('mm-error').textContent = '';
+                    // Stays off after a successful send until something changes, so
+                    // a second click does not send the same thing again.
+                    let sent = false;
+                    try { await signer.send(tx); sent = true; }
+                    catch (e) { fail(walletError(e)); }
+                    finally {
+                        wallet.sending = false;
+                        $('mm-disconnect').disabled = false;
+                        $('mm-status').textContent = '';
+                        if (!sent) enableSign();
+                    }
+                    return;
+                }
+                try {
+                    const raw = await signer.sign(ethers.Transaction.from(fields));
+                    if (run !== signRun) return;
+                    const decoded = verify(raw, tx, signer.address);
+                    $('raw').value = raw;
+                    renderCurl();
+                    $('decode').href = 'tx-decode.html#raw=' + raw;
+                    $('hash').replaceChildren(X.row('Transaction hash', decoded.hash, { copy: true }));
+                    $('output').hidden = false;
+                    $('output').scrollIntoView({ block: 'nearest' });
+                } catch (e) {
+                    if (run === signRun) fail(e.shortMessage || e.message);
+                } finally {
+                    if (run === signRun) enableSign();
+                }
+            }
+
+            // --- Terminal command ---------------------------------------------
+            // Meant to be pasted into a shell, so the URL is parsed first and
+            // single-quoted; the rest is hex this page produced.
+            function renderCurl() {
+                const typed = $('rpc').value.trim();
+                let url = 'RPC_URL', error = '';
+                if (typed) {
+                    try {
+                        const parsed = new URL(typed);
+                        if (!/^https?:$/.test(parsed.protocol)) throw new Error();
+                        url = parsed.href;
+                    } catch (e) { error = 'Enter a URL starting with http:// or https://.'; }
+                }
+                $('rpc-error').textContent = error;
+                $('curl-copy').disabled = !typed || !!error;
+                const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [$('raw').value] });
+                $('curl').value = "curl -s '" + url.replace(/'/g, '%27') + "' -H 'content-type: application/json' \\\n  -d '" + body + "'";
+            }
+
+            // --- Links -------------------------------------------------------
+            // #z= holds the fields as a query string, deflated and base64url
+            // encoded; the same query string also works uncompressed. Amounts
+            // are in wei. A hash is not sent to the server.
+            async function zip(text) {
+                const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+                const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+                return ethers.encodeBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+            }
+            async function unzip(text) {
+                const bytes = Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+                const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+                return new Response(stream).text();
+            }
+
+            async function buildLink() {
+                const p = new URLSearchParams();
+                activeFields().forEach(name => {
+                    if (name === 'to' && $('deploy').checked) { p.set('deploy', '1'); return; }
+                    if (name !== 'type' && !$(name).value.trim()) return;
+                    const v = PARSERS[name]();
+                    if (v !== null) p.set(name, String(v));
+                });
+                return location.origin + location.pathname + '#z=' + await zip(p.toString());
+            }
+
+            function setReviewing(on, text) {
+                reviewing = on;
+                $('check').hidden = !on;
+                $('form').hidden = on;
+                if (on) $('banner-text').textContent = text;
+                document.querySelector('.tools-container').scrollTop = 0;
+            }
+
+            // Every step is a history entry: Back from the form returns to the
+            // review it was opened from, and Back from a review to its form.
+            async function confirm() {
+                const run = signRun;
+                const link = await buildLink();
+                if (run !== signRun) return; // edited while the link was being made
+                if (link !== location.href) history.pushState(null, '', link);
+                $('link-warn').hidden = true;
+                setReviewing(true, 'Confirmed. The page address now holds this transaction, so it can be copied and shared.');
+                changed();
+                const { tx } = readForm();
+                if (kind === 'ledger' && ledger.link && tx.from && !(ledger.account && ledger.account.address === tx.from)) {
+                    withLedger('Reading accounts from the Ledger…', pickAccounts);
+                }
+            }
+            function edit() {
+                history.pushState(null, '', location.pathname);
+                setReviewing(false);
+                changed();
+                $('chainId').focus();
+            }
+
+            function resetForm() {
+                TEXT_FIELDS.forEach(name => { $(name).value = ''; });
+                Object.entries(AMOUNTS).forEach(([name, u]) => setUnit(name, u));
+                $('value').value = '0';
+                $('type').value = '2';
+                $('deploy').checked = false;
+                $('link-warn').hidden = true;
+                touched.clear();
+                setReviewing(false);
+            }
+
+            async function loadLink() {
+                const run = ++linkRun;
+                let p = new URLSearchParams(location.hash.length > 1 ? location.hash.slice(1) : location.search);
+                if (!p.has('z') && !LINK_KEYS.some(k => p.has(k))) return false;
+                resetForm();
+                setReviewing(true, 'This transaction came from a link. Review it before signing.'); // before the first await, so the form never flashes
+                changed();
+                if (p.has('z')) {
+                    try { p = new URLSearchParams(await unzip(p.get('z'))); }
+                    catch (e) { p = null; }
+                    if (run !== linkRun) return true;
+                    if (!p || !LINK_KEYS.some(k => p.has(k))) {
+                        resetForm();
+                        $('link-warn').textContent = 'The link could not be read — it is probably cut off. Ask for it again.';
+                        $('link-warn').hidden = false;
+                        changed();
+                        return true;
+                    }
+                }
+                TEXT_FIELDS.forEach(name => {
+                    if (!p.has(name)) return;
+                    const v = p.get(name).trim();
+                    $(name).value = v;
+                    if (!(name in AMOUNTS)) return;
+                    try { $(name).value = X.formatAmount(X.parseInteger(v), unit(name)); }
+                    catch (e) { setUnit(name, '0'); } // left as written, so the field reports it
+                });
+                const problems = [...p.keys()].some(k => !LINK_KEYS.includes(k))
+                    || LINK_KEYS.some(k => p.getAll(k).length > 1)
+                    || (p.has('type') && !['0', '2'].includes(p.get('type')))
+                    || (p.has('deploy') && (p.get('deploy') !== '1' || p.has('to')))
+                    || (p.get('type') === '0' ? p.has('maxFeePerGas') || p.has('maxPriorityFeePerGas') : p.has('gasPrice'));
+                if (p.get('type') === '0') $('type').value = '0';
+                $('deploy').checked = p.get('deploy') === '1';
+                $('link-warn').textContent = 'The link has parameters this page does not use or that contradict each other. Check every field.';
+                $('link-warn').hidden = !problems;
+                LINK_KEYS.forEach(name => touched.add(name));
+                changed();
+                return true;
+            }
+
+            // --- Events ------------------------------------------------------
+            function setUnit(name, value) {
+                $(name + '-unit').value = value;
+                $(name + '-unit').dataset.current = value;
+            }
+            TEXT_FIELDS.forEach(name => {
+                $(name).addEventListener('input', changed);
+                $(name).addEventListener('blur', () => {
+                    if ($(name).value.trim() && !reviewing) { touched.add(name); render(); }
+                });
+            });
+            // Switching the unit rewrites the number, so the amount stays the same.
+            Object.keys(AMOUNTS).forEach(name => {
+                setUnit(name, AMOUNTS[name]);
+                $(name + '-unit').addEventListener('change', () => {
+                    const select = $(name + '-unit');
+                    try {
+                        const v = X.parseAmount($(name).value, Number(select.dataset.current));
+                        $(name).value = X.formatAmount(v, Number(select.value));
+                    } catch (e) { /* nothing valid to convert */ }
+                    select.dataset.current = select.value;
+                    changed();
+                });
+            });
+            ['type', 'deploy'].forEach(name => $(name).addEventListener('change', changed));
+            $('confirm').addEventListener('click', confirm);
+            $('edit').addEventListener('click', edit);
+            $('clear').addEventListener('click', () => { resetForm(); changed(); });
+            $('share').addEventListener('click', () => {
+                navigator.clipboard.writeText(location.href)
+                    .then(() => showToast('Copied to clipboard'))
+                    .catch(() => showToast('Copy failed', true));
+            });
+            $('pk').addEventListener('input', () => { changed(); renderSigner(false); });
+            $('pk').addEventListener('blur', () => { if ($('pk').value) renderSigner(true); });
+            $('pk-show').addEventListener('click', () => {
+                const reveal = $('pk').type === 'password';
+                $('pk').type = reveal ? 'text' : 'password';
+                $('pk-show').textContent = reveal ? 'Hide' : 'Show';
+            });
+            $('kind').addEventListener('click', e => {
+                const picked = e.target.dataset.kind;
+                if (!picked || picked === kind) return;
+                kind = picked;
+                $('kind').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
+                $('panel-pk').hidden = kind !== 'pk';
+                $('panel-ledger').hidden = kind !== 'ledger';
+                $('panel-metamask').hidden = kind !== 'metamask';
+                $('sign').textContent = kind === 'metamask' ? 'Send with MetaMask' : 'Sign transaction';
+                changed();
+                renderSigner(false);
+                if (kind === 'metamask') resumeWallet();
+            });
+            $('mm-connect').addEventListener('click', connectWallet);
+            $('mm-disconnect').addEventListener('click', disconnectWallet);
+            $('ledger-disconnect').addEventListener('click', () => { if (ledger.link) ledger.link.close(); });
+            $('ledger-connect').addEventListener('click', connectLedger);
+            $('scheme').addEventListener('change', () => withLedger('Reading accounts from the Ledger…', () => listAccounts($('scheme').value)));
+            $('account').addEventListener('change', () => {
+                const path = $('account').value;
+                $('ledger-error').textContent = '';
+                setAccount({ path, address: ledger.addresses.get(path) });
+            });
+            $('path').addEventListener('input', () => setAccount(null));
+            $('path-read').addEventListener('click', () => withLedger('Reading accounts from the Ledger…', async () => {
+                const path = $('path').value.trim();
+                const address = await readAddress(path);
+                if ($('path').value.trim() === path) setAccount({ path, address });
+            }));
+            $('sign').addEventListener('click', sign);
+            $('rpc').addEventListener('input', renderCurl);
+            $('curl-copy').addEventListener('click', () => {
+                navigator.clipboard.writeText($('curl').value)
+                    .then(() => showToast('Copied to clipboard'))
+                    .catch(() => showToast('Copy failed', true));
+            });
+            $('copy').addEventListener('click', () => {
+                navigator.clipboard.writeText($('raw').value)
+                    .then(() => showToast('Copied to clipboard'))
+                    .catch(() => showToast('Copy failed', true));
+            });
+            // Also fires when the address is edited by hand.
+            window.addEventListener('popstate', async () => {
+                if (!await loadLink()) { setReviewing(false); changed(); }
+            });
+
+            loadLink().then(loaded => { if (!loaded) { resetForm(); changed(); } });
+        });
+    </script>
+</body>
+
+</html>

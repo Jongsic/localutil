@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+    <title>Raw Transaction Decoder (Ethereum &amp; Bitcoin) — LocalUtil</title>
+    <!-- social / favicon -->
+    <meta name="description" content="Decode a raw Ethereum / EVM or Bitcoin transaction from hex: sender, recipient, calldata, fees, inputs, outputs and hashes. Runs 100% in your browser — nothing is uploaded.">
+    <link rel="canonical" href="https://jongsic.github.io/localutil/tx-decode.html">
+    <link rel="icon" href="favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" href="favicon.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="LocalUtil">
+    <meta property="og:title" content="Raw Transaction Decoder (Ethereum &amp; Bitcoin) — LocalUtil">
+    <meta property="og:description" content="Decode a raw Ethereum / EVM or Bitcoin transaction from hex: sender, recipient, calldata, fees, inputs, outputs and hashes. Runs 100% in your browser — nothing is uploaded.">
+    <meta property="og:image" content="https://jongsic.github.io/localutil/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:url" content="https://jongsic.github.io/localutil/tx-decode.html">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://jongsic.github.io/localutil/og.png">
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Raw Transaction Decoder (Ethereum & Bitcoin)","url":"https://jongsic.github.io/localutil/tx-decode.html","description":"Decode a raw Ethereum / EVM or Bitcoin transaction from hex: sender, recipient, calldata, fees, inputs, outputs and hashes. Runs 100% in your browser — nothing is uploaded.","applicationCategory":"DeveloperApplication","operatingSystem":"Any","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"isPartOf":{"@type":"WebSite","name":"LocalUtil","url":"https://jongsic.github.io/localutil/"}}</script>
+    <!-- /social -->
+    <script src="theme-init.js"></script>
+    <link rel="stylesheet" href="styles.css">
+    <script src="vendor/ethers.umd.min.js"></script>
+    <script src="abis.js"></script>
+    <script src="tx-core.js"></script>
+    <style>
+        #td-raw { min-height: 130px; flex: none; word-break: break-all; }
+        #td-out { display: flex; flex-direction: column; gap: 16px; }
+        #td-out .card { display: flex; flex-direction: column; gap: 10px; }
+        #td-out .card-title { margin-bottom: 0; }
+        #td-net-row { max-width: 260px; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+
+<body>
+    <div class="app-container">
+        <aside class="sidebar" id="app-sidebar"></aside>
+
+        <main class="main-content">
+            <header class="topbar" id="app-topbar">
+                <div class="topbar-title">
+                    <h1 id="current-tool-title">Transaction Decoder</h1>
+                    <p id="current-tool-desc" class="topbar-desc">Decode a raw EVM or Bitcoin transaction into its fields, sender, calldata, inputs and outputs</p>
+                </div>
+            </header>
+
+            <div class="tools-container">
+                <section class="tool-section active">
+                    <div class="tool-shell">
+                        <div class="card">
+                            <div class="field-group">
+                                <label for="td-raw">Raw transaction (hex)</label>
+                                <textarea id="td-raw" class="mono" placeholder="0x02f8… / 02000000…" spellcheck="false"></textarea>
+                                <div class="field-hint">EVM and Bitcoin transactions are told apart automatically.</div>
+                            </div>
+                            <div class="field-group mt-2" id="td-net-row" hidden>
+                                <label for="td-net">Address format</label>
+                                <select id="td-net">
+                                    <option value="mainnet">Mainnet</option>
+                                    <option value="testnet">Testnet / Signet</option>
+                                    <option value="regtest">Regtest</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="td-out"></div>
+                    </div>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <div id="toast" class="toast">Copied to clipboard!</div>
+
+    <script src="app.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const X = window.TxCore;
+            const input = document.getElementById('td-raw');
+            const out = document.getElementById('td-out');
+            const net = document.getElementById('td-net');
+            const netRow = document.getElementById('td-net-row');
+            const copy = { copy: true };
+
+            // number: shown after the title and left untranslated
+            function card(title, number, nodes) {
+                const c = X.el('div', 'card');
+                const h = X.el('div', 'card-title');
+                h.appendChild(X.el('span', '', title));
+                if (number !== null) {
+                    const n = X.el('span', '', ' ' + number);
+                    n.setAttribute('data-i18n-skip', '');
+                    h.appendChild(n);
+                }
+                const rows = X.el('div');
+                nodes.forEach(n => (n.classList.contains('tx-callout') ? c : rows).appendChild(n));
+                c.prepend(h);
+                if (rows.childNodes.length) c.appendChild(rows);
+                return c;
+            }
+
+            function renderEvm(tx) {
+                const symbol = (tx.chainId !== null && X.chainSymbol(tx.chainId)) || (tx.chainId === null ? 'ETH' : 'coin');
+                const coin = v => X.formatAmount(v, 18) + ' ' + symbol;
+                const gwei = v => X.formatAmount(v, 9) + ' gwei';
+                const notes = [];
+                if (!tx.signed) notes.push(X.callout('warn', 'This transaction is not signed.'));
+                else if (!tx.from) notes.push(X.callout('error', 'The signature is not valid, so no sender can be recovered.'));
+                if (tx.signed && tx.chainId === null) notes.push(X.callout('warn', 'No chain ID (before EIP-155): this can be replayed on any EVM chain.'));
+                if (tx.sidecar) notes.push(X.callout('info', 'Includes the blob sidecar. The hash covers the transaction without it.'));
+
+                out.appendChild(card('EVM transaction', null, [
+                    ...notes,
+                    ...(tx.hash ? [X.row('Transaction hash', tx.hash, copy)] : []),
+                    X.row('Type', tx.type + ' (' + tx.typeName + ')'),
+                    tx.chainId === null
+                        ? X.row('Network', '', { note: 'Not specified' })
+                        : X.row('Network', [X.chainName(tx.chainId), '(' + tx.chainId + ')'].filter(Boolean).join(' ')),
+                    ...(tx.from ? [X.row('From', tx.from, { copy: true, note: 'Recovered from the signature' })] : []),
+                    tx.to ? X.row('To address', tx.to, copy) : X.row('To address', '', { note: 'Contract creation' }),
+                    ...(tx.creates ? [X.row('New contract', tx.creates, copy)] : []),
+                    X.row('Value', coin(tx.value)),
+                    X.row('Nonce', tx.nonce),
+                ]));
+                out.appendChild(card('Call data', null, X.calldataRows(tx.data)));
+                out.appendChild(card('Gas and fees', null, [
+                    X.row('Gas limit', tx.gasLimit),
+                    ...(tx.type >= 2
+                        ? [X.row('Max fee per gas', gwei(tx.maxFeePerGas)), X.row('Max priority fee per gas', gwei(tx.maxPriorityFeePerGas))]
+                        : [X.row('Gas price', gwei(tx.gasPrice))]),
+                    ...(tx.type === 3 ? [X.row('Max fee per blob gas', gwei(tx.maxFeePerBlobGas))] : []),
+                    X.row('Highest possible fee', coin(tx.maxFee)),
+                ]));
+                if (tx.accessList && tx.accessList.length) {
+                    out.appendChild(card('Access list', null, tx.accessList.map(e => X.row('Address', [e.address, ...e.storageKeys].join('\n')))));
+                }
+                if (tx.type === 3) out.appendChild(card('Blob hashes', null, tx.blobVersionedHashes.map(h => X.row('Blob', h, copy))));
+                (tx.authorizationList || []).forEach((a, i) => out.appendChild(card('Authorization', '#' + i, [
+                    a.authority ? X.row('Account', a.authority, copy) : X.row('Account', '', { note: 'Invalid signature' }),
+                    X.row('Delegates to', a.address, copy),
+                    a.chainId === 0n ? X.row('Chain ID', '0', { note: 'Valid on any chain' }) : X.row('Chain ID', a.chainId),
+                    X.row('Nonce', a.nonce),
+                ])));
+                out.appendChild(card('Signature', null, [
+                    ...(tx.signed ? [X.row(tx.type === 0 ? 'v' : 'yParity', tx.v), X.row('r', tx.r, copy), X.row('s', tx.s, copy)] : []),
+                    X.row('Signing hash', tx.signingHash, copy),
+                ]));
+            }
+
+            function renderBtc(tx) {
+                const network = X.BTC_NETS[net.value];
+                const btc = v => X.formatAmount(v, 8) + ' BTC';
+                const seqHex = n => '0x' + n.toString(16).padStart(8, '0');
+                out.appendChild(card('Bitcoin transaction', null, [
+                    ...(tx.signed ? [] : [X.callout('warn', 'At least one input has no signature data.')]),
+                    X.row('Transaction ID', tx.txid, copy),
+                    ...(tx.segwit ? [X.row('Witness hash (wtxid)', tx.wtxid, copy)] : []),
+                    X.row('Version', tx.version),
+                    X.row('Size', tx.size + ' B · ' + tx.vsize + ' vB · ' + tx.weight + ' WU'),
+                    X.row('Lock time', tx.locktime, {
+                        note: tx.locktime === 0 ? 'None' : !tx.locktimeActive ? 'Ignored — every input is final'
+                            : tx.locktime < 500000000 ? 'Block height' : 'Unix time',
+                    }),
+                    X.row('Replaceable (RBF)', '', { note: tx.rbf ? 'Yes, signaled' : 'Not signaled' }),
+                    X.row('Total output', btc(tx.total)),
+                    X.row('Fee', '', { note: 'Unknown — a raw transaction does not include its input amounts.' }),
+                ]));
+                tx.inputs.forEach((i, n) => {
+                    const from = i.coinbase ? null : X.inputAddress(i, network);
+                    out.appendChild(card('Input', '#' + n, [
+                        i.coinbase ? X.row('Spends', '', { note: 'Newly mined coins (coinbase)' }) : X.row('Spends', i.txid + ':' + i.vout, copy),
+                        ...(from ? [X.row('Address', from, { copy: true, note: 'Derived from the public key' })] : []),
+                        X.row('Sequence', seqHex(i.sequence)),
+                        ...(i.script ? [X.row('Script (scriptSig)', (!i.coinbase && X.scriptAsm(i.script)) || i.script, copy)] : []),
+                        ...(i.witness.length ? [X.row('Witness', i.witness.map((w, k) => k + ': ' + (w || '—')).join('\n'))] : []),
+                    ]));
+                });
+                tx.outputs.forEach((o, n) => {
+                    const d = X.describeOutput(o.script, network);
+                    out.appendChild(card('Output', '#' + n, [
+                        X.row('Amount', btc(o.value)),
+                        ...(d.address ? [X.row('Address', d.address, copy)] : []),
+                        X.row('Type', d.type),
+                        ...(d.text ? [X.row('Text', d.text, copy)] : []),
+                        X.row('Script', X.scriptAsm(o.script) || o.script || '—'),
+                    ]));
+                });
+            }
+
+            function render() {
+                out.replaceChildren();
+                netRow.hidden = true;
+                if (!input.value.trim()) return;
+                let tx;
+                try { tx = X.decode(input.value); }
+                catch (e) { out.appendChild(X.callout('error', e.message)); return; }
+                netRow.hidden = tx.kind !== 'btc';
+                if (tx.kind === 'evm') renderEvm(tx); else renderBtc(tx);
+            }
+
+            function loadHash() {
+                const raw = new URLSearchParams(location.hash.slice(1)).get('raw');
+                if (raw) input.value = raw;
+                render();
+            }
+            input.addEventListener('input', render);
+            net.addEventListener('change', render);
+            window.addEventListener('hashchange', loadHash);
+            loadHash();
+        });
+    </script>
+</body>
+
+</html>

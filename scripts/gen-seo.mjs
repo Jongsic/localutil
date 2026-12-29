@@ -124,6 +124,14 @@ const SEO = {
         title: 'Ethereum ABI Encoder / Calldata Decoder',
         desc: `Encode Ethereum calldata and event topics, or decode calldata and logs — from a function signature or ABI. ${LOCAL}`,
     },
+    'tx-sign.html': {
+        title: 'Offline Ethereum Transaction Signer',
+        desc: 'Sign an EIP-1559 or legacy transaction for any EVM chain with a private key or a Ledger and get the raw signed hex, without broadcasting it. Runs 100% in your browser — keys never leave your machine.',
+    },
+    'tx-decode.html': {
+        title: 'Raw Transaction Decoder (Ethereum & Bitcoin)',
+        desc: `Decode a raw Ethereum / EVM or Bitcoin transaction from hex: sender, recipient, calldata, fees, inputs, outputs and hashes. ${LOCAL}`,
+    },
     'qr-generator.html': {
         title: 'QR Code Generator',
         desc: `Create QR codes from text or URLs, with an optional center logo. ${LOCAL}`,
