@@ -183,6 +183,7 @@
                                         <button type="button" class="active" data-kind="pk">Private key</button>
                                         <button type="button" data-kind="ledger">Ledger</button>
                                         <button type="button" data-kind="metamask">MetaMask</button>
+                                        <button type="button" data-kind="kaia">Kaia Wallet</button>
                                     </div>
                                     <div class="field-group" id="ts-panel-pk">
                                         <label for="ts-pk">Private key</label>
@@ -227,15 +228,16 @@
                                         <div class="ts-error" id="ts-ledger-error"></div>
                                         <div class="tx-callout warn" id="ts-ledger-blind" hidden></div>
                                     </div>
-                                    <div class="ts-stack" id="ts-panel-metamask" hidden>
-                                        <div class="tx-callout warn">MetaMask does not hand back a signed raw transaction. Once you approve it there, it is really sent to the network. The nonce, gas and fees can also change in the wallet.</div>
+                                    <div class="ts-stack" id="ts-panel-wallet" hidden>
+                                        <div class="tx-callout warn">A wallet does not hand back a signed raw transaction. Once you approve it there, it is really sent to the network. The nonce, gas and fees can also change in the wallet.</div>
+                                        <div class="tx-callout warn" id="ts-wallet-fees" hidden>Kaia Wallet does not take EIP-1559 fees: it sends a legacy transaction at the gas price of the network. To set the price yourself, choose the legacy type.</div>
                                         <div class="ts-link">
-                                            <span class="ts-state" id="ts-mm-state" role="status">Not connected</span>
-                                            <button type="button" class="btn" id="ts-mm-connect">Connect MetaMask</button>
-                                            <button type="button" class="btn" id="ts-mm-disconnect" hidden>Disconnect</button>
+                                            <span class="ts-state" id="ts-wallet-state" role="status">Not connected</span>
+                                            <button type="button" class="btn" id="ts-wallet-connect">Connect MetaMask</button>
+                                            <button type="button" class="btn" id="ts-wallet-disconnect" hidden>Disconnect</button>
                                         </div>
-                                        <div class="ts-hint" id="ts-mm-status" aria-live="polite"></div>
-                                        <div class="ts-error" id="ts-mm-error"></div>
+                                        <div class="ts-hint" id="ts-wallet-status" aria-live="polite"></div>
+                                        <div class="ts-error" id="ts-wallet-error"></div>
                                     </div>
                                     <div id="ts-signer"></div>
                                     <button type="button" class="btn btn-primary" id="ts-sign">Sign transaction</button>
@@ -263,7 +265,7 @@
                         </div>
                         <!-- Outside the review: what was sent stays sent, whatever is edited next -->
                         <div class="card ts-stack" id="ts-sent" hidden>
-                            <div class="card-title" style="margin-bottom:0">Sent with MetaMask</div>
+                            <div class="card-title" id="ts-sent-title" style="margin-bottom:0">Sent with MetaMask</div>
                             <div class="ts-stack" id="ts-sent-note" aria-live="polite"></div>
                             <div id="ts-sent-rows"></div>
                             <button type="button" class="btn" id="ts-sent-check" style="align-self:flex-start" hidden>Check again</button>
@@ -416,6 +418,7 @@
                 $('left-names').replaceChildren(...Object.keys(errors).flatMap((name, i) => i ? [' ', label(name)] : [label(name)]));
 
                 renderBlindNote(tx);
+                renderFeeNote(tx);
 
                 const box = $('review');
                 box.replaceChildren();
@@ -503,9 +506,9 @@
                 };
             }
 
-            const connected = () => kind === 'ledger' ? !!(ledger.link && ledger.account) : !!wallet.address;
+            const connected = () => kind === 'ledger' ? !!(ledger.link && ledger.account) : !!(WALLETS[kind] && WALLETS[kind].address);
 
-            // id: 'ledger' or 'mm'
+            // id: 'ledger' or 'wallet'
             function showConnection(id, on) {
                 $(id + '-state').textContent = on ? 'Connected' : 'Not connected';
                 $(id + '-state').classList.toggle('on', on);
@@ -613,108 +616,133 @@
                 }
             }
 
-            // --- MetaMask ---
+            // --- Browser wallets ---
             // Everything goes through the wallet's own connection; the page
             // itself makes no request. A wallet signer has send() instead of sign().
-            const wallet = { provider: null, address: null, sending: false, left: false, wired: new Set() };
+            const wallet = (rdns, injected, labels) =>
+                ({ rdns, injected, labels, provider: null, address: null, left: false, busy: false, status: '', error: '' });
+            const WALLETS = {
+                metamask: wallet(/^io\.metamask(\.|$)/, () => window.ethereum && window.ethereum.isMetaMask && window.ethereum,
+                    { connect: 'Connect MetaMask', send: 'Send with MetaMask', sent: 'Sent with MetaMask' }),
+                // Numbers transaction types its own way, and drops the fee
+                // fields of EIP-1559 (seen in version 3.5.2).
+                kaia: Object.assign(wallet(/^io\.kaia\.wallet$/, () => window.klaytn && window.klaytn.isKaikas && window.klaytn,
+                    { connect: 'Connect Kaia Wallet', send: 'Send with Kaia Wallet', sent: 'Sent with Kaia Wallet' }), { legacyOnly: true }),
+            };
+            let sending = false; // one request at a time, whichever the wallet
+            const wired = new Set();
             const announced = [];
             window.addEventListener('eip6963:announceProvider', e => { if (e.detail && e.detail.info) announced.push(e.detail); });
             window.dispatchEvent(new Event('eip6963:requestProvider'));
-            const findMetaMask = () => (announced.find(d => /^io\.metamask(\.|$)/.test(d.info.rdns)) || {}).provider
-                || (window.ethereum && window.ethereum.isMetaMask ? window.ethereum : null);
+            const findProvider = w => (announced.find(d => w.rdns.test(d.info.rdns)) || {}).provider || w.injected() || null;
 
             function walletError(e) {
                 const code = e && e.code;
-                if (code === 4001) return 'Rejected in MetaMask.';
-                if (code === -32002) return 'A request is already waiting in MetaMask. Open it and answer there.';
-                if (code === 4902) return 'MetaMask does not have this network yet. Add it there, then try again.';
-                return (e && e.message) || 'MetaMask returned an unknown error.';
+                const message = e && e.message || '';
+                if (code === 4001 || /user (denied|rejected)/i.test(message)) return 'Rejected in the wallet.';
+                if (code === -32002) return 'A request is already waiting in the wallet. Open it and answer there.';
+                if (code === 4902) return 'The wallet does not have this network yet. Add it there, then try again.';
+                return message || 'The wallet returned an unknown error.';
             }
 
-            function setWalletAccount(accounts) {
-                wallet.address = accounts && accounts[0] ? ethers.getAddress(accounts[0]) : null;
-                showConnection('mm', !!wallet.address);
-                if (wallet.left && wallet.address) { wallet.address = null; showConnection('mm', false); }
-                if (kind !== 'metamask') return;
-                if (!wallet.sending) changed();
+            // The panel is shared: it shows the wallet that is picked.
+            function renderWallet() {
+                const w = WALLETS[kind];
+                $('panel-wallet').hidden = !w;
+                if (!w) return;
+                showConnection('wallet', !!w.address);
+                $('wallet-connect').textContent = w.labels.connect;
+                $('wallet-connect').disabled = w.busy;
+                $('wallet-disconnect').disabled = sending;
+                $('wallet-status').textContent = w.status;
+                $('wallet-error').textContent = w.error;
+            }
+            function updateWallet(w, props) {
+                Object.assign(w, props);
+                renderWallet();
+            }
+            function renderFeeNote(tx) {
+                $('wallet-fees').hidden = !(WALLETS[kind] && WALLETS[kind].legacyOnly && tx && tx.type !== 0);
+            }
+
+            function setWalletAccount(w, accounts) {
+                updateWallet(w, { address: !w.left && accounts && accounts[0] ? ethers.getAddress(accounts[0]) : null });
+                if (WALLETS[kind] !== w) return;
+                if (!sending) changed();
                 renderSigner(false);
             }
 
-            function useProvider(provider) {
-                wallet.provider = provider;
-                if (!provider.on || wallet.wired.has(provider)) return;
-                wallet.wired.add(provider);
-                // Also fires, with no accounts, when access is removed in MetaMask.
-                provider.on('accountsChanged', setWalletAccount);
+            function useProvider(w, provider) {
+                w.provider = provider;
+                if (!provider.on || wired.has(provider)) return;
+                wired.add(provider);
+                // Also fires, with no accounts, when access is removed in the wallet.
+                provider.on('accountsChanged', accounts => setWalletAccount(w, accounts));
             }
 
             // Access granted on an earlier visit still holds; this asks without a prompt.
-            async function resumeWallet() {
-                const provider = findMetaMask();
-                if (!provider || wallet.address || wallet.left) return;
+            async function resumeWallet(w) {
+                const provider = findProvider(w);
+                if (!provider || w.address || w.left) return;
                 try {
                     const accounts = await provider.request({ method: 'eth_accounts' });
-                    if (!accounts.length || wallet.address || wallet.left) return;
-                    useProvider(provider);
-                    setWalletAccount(accounts);
+                    if (!accounts.length || w.address || w.left) return;
+                    useProvider(w, provider);
+                    setWalletAccount(w, accounts);
                 } catch (e) { /* stays not connected */ }
             }
 
             // Gives the access back, so connecting again lets the account be chosen.
-            async function disconnectWallet() {
-                const { provider } = wallet;
-                wallet.left = true;
-                $('mm-error').textContent = '';
-                setWalletAccount([]);
-                try { await provider.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }); }
+            async function disconnectWallet(w) {
+                updateWallet(w, { left: true, error: '' });
+                setWalletAccount(w, []);
+                try { await w.provider.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }); }
                 catch (e) { /* not supported: forgotten by this page only */ }
             }
 
-            async function connectWallet() {
-                $('mm-error').textContent = '';
-                const provider = findMetaMask();
-                if (!provider) { $('mm-error').textContent = 'MetaMask was not found in this browser.'; return; }
-                $('mm-connect').disabled = true;
-                $('mm-status').textContent = 'Approve the connection in MetaMask.';
+            async function connectWallet(w) {
+                const provider = findProvider(w);
+                if (!provider) { updateWallet(w, { error: 'The wallet was not found in this browser.' }); return; }
+                updateWallet(w, { busy: true, error: '', status: 'Approve the connection in the wallet.' });
                 try {
                     const accounts = await provider.request({ method: 'eth_requestAccounts' });
-                    wallet.left = false;
-                    useProvider(provider);
-                    setWalletAccount(accounts);
+                    w.left = false;
+                    useProvider(w, provider);
+                    setWalletAccount(w, accounts);
                 } catch (e) {
-                    $('mm-error').textContent = walletError(e);
+                    w.error = walletError(e);
                 } finally {
-                    $('mm-connect').disabled = false;
-                    $('mm-status').textContent = '';
+                    updateWallet(w, { busy: false, status: '' });
                 }
             }
 
-            function metamaskSigner() {
-                const { provider, address } = wallet;
-                if (!provider || !address) throw new Error('Connect MetaMask first.');
-                return { address, send: tx => sendWithWallet(provider, address, tx) };
+            function walletSigner() {
+                const w = WALLETS[kind];
+                if (!w.provider || !w.address) throw new Error('Connect the wallet first.');
+                return { address: w.address, wallet: w, send: tx => sendWithWallet(w, tx) };
             }
 
-            async function sendWithWallet(provider, address, tx) {
+            async function sendWithWallet(w, tx) {
+                const { provider, address } = w;
                 const request = (method, params = []) => provider.request({ method, params });
                 const chain = ethers.toQuantity(tx.chainId);
                 const onChain = async () => BigInt(await request('eth_chainId')) === tx.chainId;
                 if (!await onChain()) {
-                    $('mm-status').textContent = 'Switch to the network of this transaction in MetaMask.';
+                    updateWallet(w, { status: 'Switch to the network of this transaction in the wallet.' });
                     await request('wallet_switchEthereumChain', [{ chainId: chain }]);
-                    if (!await onChain()) throw new Error('MetaMask is on another network, so nothing was sent.');
+                    if (!await onChain()) throw new Error('The wallet is on another network, so nothing was sent.');
                 }
                 const [active] = await request('eth_accounts');
-                if (!active || ethers.getAddress(active) !== address) throw new Error('The account in MetaMask changed, so nothing was sent.');
-                $('mm-status').textContent = 'Compare every detail with the review, then approve in MetaMask. Approving sends it.';
+                if (!active || ethers.getAddress(active) !== address) throw new Error('The account in the wallet changed, so nothing was sent.');
+                updateWallet(w, { status: 'Compare every detail with the review, then approve in the wallet. Approving sends it.' });
                 const q = ethers.toQuantity;
                 const hash = await request('eth_sendTransaction', [{
                     from: address, ...(tx.to ? { to: tx.to } : {}), value: q(tx.value), data: tx.data,
-                    chainId: chain, type: q(tx.type), nonce: q(tx.nonce), gas: q(tx.gasLimit),
+                    chainId: chain, ...(w.legacyOnly ? {} : { type: q(tx.type) }), nonce: q(tx.nonce), gas: q(tx.gasLimit),
                     ...(tx.type === 0 ? { gasPrice: q(tx.gasPrice) }
                         : { maxFeePerGas: q(tx.maxFeePerGas), maxPriorityFeePerGas: q(tx.maxPriorityFeePerGas) }),
                 }]);
-                watchSent({ request, hash, tx: { ...tx, from: address } });
+                watchSent({ request, hash, title: w.labels.sent, tx: { ...tx, from: address } });
             }
 
             // What the network holds, in the shape the form uses
@@ -734,13 +762,14 @@
             let sentRun = 0;
             async function watchSent(sent) {
                 const run = ++sentRun;
-                const { request, hash, tx } = sent;
+                const { request, hash, title, tx } = sent;
                 const note = (...nodes) => $('sent-note').replaceChildren(...nodes);
                 $('sent').hidden = false;
+                $('sent-title').textContent = title;
                 $('sent-check').hidden = true;
                 $('sent-check').onclick = () => watchSent(sent);
                 $('sent-rows').replaceChildren(X.row('Transaction hash', hash, { copy: true }));
-                note(X.callout('info', 'Sent. Reading it back through MetaMask to compare it with the review…'));
+                note(X.callout('info', 'Sent. Reading it back through the wallet to compare it with the review…'));
                 $('sent').scrollIntoView({ block: 'nearest' });
 
                 let actual = null;
@@ -754,7 +783,7 @@
                 }
                 if (run !== sentRun) return;
                 if (!actual) {
-                    note(X.callout('warn', 'Sent, but MetaMask could not return the transaction, so it was not compared. The nonce, gas or fees may have changed in the wallet.'));
+                    note(X.callout('warn', 'Sent, but the wallet could not return the transaction, so it was not compared. The nonce, gas or fees may have changed in the wallet.'));
                     $('sent-check').hidden = false;
                     return;
                 }
@@ -780,14 +809,15 @@
                 });
             }
 
-            const currentSigner = () => ({ pk: privateKeySigner, ledger: ledgerSigner, metamask: metamaskSigner })[kind]();
+            const currentSigner = () => (({ pk: privateKeySigner, ledger: ledgerSigner })[kind] || walletSigner)();
 
             function renderSigner(showError) {
                 let signer = null, error = '';
                 try { signer = currentSigner(); } catch (e) { error = e.message; }
                 $('signer').replaceChildren(...(signer ? [X.row('Address', signer.address, { copy: true })] : []));
                 if (kind === 'pk') $('pk-error').textContent = showError && error || '';
-                else if (showError && error) $(kind === 'ledger' ? 'ledger-error' : 'mm-error').textContent = error;
+                else if (kind === 'ledger' && showError && error) $('ledger-error').textContent = error;
+                else if (WALLETS[kind] && showError && error) updateWallet(WALLETS[kind], { error });
             }
 
             // Reads the result back with the decoder and compares it with what was reviewed.
@@ -820,19 +850,17 @@
                 $('sign').disabled = true;
                 $('ledger-error').textContent = '';
                 if (signer.send) {
-                    if (wallet.sending) { fail('A request is already waiting in MetaMask. Open it and answer there.'); return; }
-                    wallet.sending = true;
-                    $('mm-disconnect').disabled = true;
-                    $('mm-error').textContent = '';
+                    if (sending) { fail('A request is already waiting in the wallet. Open it and answer there.'); return; }
+                    sending = true;
+                    updateWallet(signer.wallet, { error: '' });
                     // Stays off after a successful send until something changes, so
                     // a second click does not send the same thing again.
                     let sent = false;
                     try { await signer.send(tx); sent = true; }
                     catch (e) { fail(walletError(e)); }
                     finally {
-                        wallet.sending = false;
-                        $('mm-disconnect').disabled = false;
-                        $('mm-status').textContent = '';
+                        sending = false;
+                        updateWallet(signer.wallet, { status: '' });
                         if (!sent) enableSign();
                     }
                     return;
@@ -1030,14 +1058,14 @@
                 $('kind').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
                 $('panel-pk').hidden = kind !== 'pk';
                 $('panel-ledger').hidden = kind !== 'ledger';
-                $('panel-metamask').hidden = kind !== 'metamask';
-                $('sign').textContent = kind === 'metamask' ? 'Send with MetaMask' : 'Sign transaction';
+                renderWallet();
+                $('sign').textContent = WALLETS[kind] ? WALLETS[kind].labels.send : 'Sign transaction';
                 changed();
                 renderSigner(false);
-                if (kind === 'metamask') resumeWallet();
+                if (WALLETS[kind]) resumeWallet(WALLETS[kind]);
             });
-            $('mm-connect').addEventListener('click', connectWallet);
-            $('mm-disconnect').addEventListener('click', disconnectWallet);
+            $('wallet-connect').addEventListener('click', () => connectWallet(WALLETS[kind]));
+            $('wallet-disconnect').addEventListener('click', () => disconnectWallet(WALLETS[kind]));
             $('ledger-disconnect').addEventListener('click', () => { if (ledger.link) ledger.link.close(); });
             $('ledger-connect').addEventListener('click', connectLedger);
             $('scheme').addEventListener('change', () => withLedger('Reading accounts from the Ledger…', () => listAccounts($('scheme').value)));

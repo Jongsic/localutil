@@ -20,7 +20,7 @@ before(async () => {
 after(async () => { await env.close(); });
 beforeEach(async () => { await page.goto('about:blank'); });
 
-// MetaMask as a page sees it: announced over EIP-6963, next to another wallet.
+// A wallet as a page sees it: announced over EIP-6963, next to another one.
 function installFakeWallet() {
     const fake = window.fakeWallet = {
         chain: '0x1', accounts: [], calls: [], fail: {}, change: {}, listeners: {}, sent: null, visible: true, allowed: false,
@@ -49,16 +49,16 @@ function installFakeWallet() {
     const announce = (rdns, provider) => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: { info: { rdns, name: rdns }, provider } }));
     window.addEventListener('eip6963:requestProvider', () => {
         announce('com.other.wallet', { request() { throw new Error('wrong wallet'); } });
-        if (!fake.absent) announce('io.metamask', fake);
+        if (!fake.absent) announce(fake.rdns || 'io.metamask', fake);
     });
 }
 
 const setup = props => page.evaluate(p => Object.assign(fakeWallet, p), { accounts: [ACCOUNT.toLowerCase()], ...props });
 const open = f => env.goto('tx-sign.html#' + new URLSearchParams({ ...TX, ...f }));
 const text = sel => page.textContent(sel);
-async function connect() {
-    await page.click('[data-kind="metamask"]');
-    await page.click('#ts-mm-connect');
+async function connect(kind = 'metamask') {
+    await page.click(`[data-kind="${kind}"]`);
+    await page.click('#ts-wallet-connect');
     await page.waitForSelector('#ts-signer .tx-kv');
 }
 const sentRows = () => page.$$eval('#ts-sent-rows .tx-kv', els => Object.fromEntries(els.map(e =>
@@ -68,7 +68,7 @@ test('MetaMask: warns, switches network, sends the reviewed fields and confirms 
     await open({ data: '0xc01a8c84' });
     await setup({});
     await page.click('[data-kind="metamask"]');
-    assert.match(await text('#ts-panel-metamask .warn'), /really sent to the network/);
+    assert.match(await text('#ts-panel-wallet .warn'), /really sent to the network/);
     await connect();
     assert.equal(await text('#ts-sign'), 'Send with MetaMask');
     await page.click('#ts-sign');
@@ -113,9 +113,9 @@ test('MetaMask: refusals send nothing and are explained', async () => {
     };
     assert.match(await attempt(), /does not have this network/);
     await setup({ fail: { eth_sendTransaction: 4001 } });
-    assert.match(await attempt(), /Rejected in MetaMask/);
+    assert.match(await attempt(), /Rejected in the wallet/);
     await setup({ fail: {}, accounts: [TO] });
-    assert.match(await attempt(), /account in MetaMask changed/);
+    assert.match(await attempt(), /account in the wallet changed/);
     assert.equal(await page.evaluate(() => fakeWallet.sent), null);
     assert.equal(await page.isVisible('#ts-sent'), false);
 });
@@ -146,24 +146,24 @@ test('MetaMask: a send approved after going back to edit is still reported', asy
 });
 
 test('MetaMask: the connection state is explicit, and can be dropped and made again', async () => {
-    const state = async () => [await text('#ts-mm-state'), await page.isVisible('#ts-mm-connect'),
-        await page.isVisible('#ts-mm-disconnect'), await page.isEnabled('#ts-sign'), await page.$('#ts-signer .tx-kv') !== null];
+    const state = async () => [await text('#ts-wallet-state'), await page.isVisible('#ts-wallet-connect'),
+        await page.isVisible('#ts-wallet-disconnect'), await page.isEnabled('#ts-sign'), await page.$('#ts-signer .tx-kv') !== null];
     const off = ['Not connected', true, false, false, false];
     const on = ['Connected', false, true, true, true];
     await open({});
     await setup({});
     await page.click('[data-kind="metamask"]');
     assert.deepEqual(await state(), off);
-    await page.click('#ts-mm-connect');
+    await page.click('#ts-wallet-connect');
     await page.waitForSelector('#ts-signer .tx-kv');
     assert.deepEqual(await state(), on);
 
     // Disconnect gives the permission back, so MetaMask asks for an account again.
-    await page.click('#ts-mm-disconnect');
+    await page.click('#ts-wallet-disconnect');
     await page.waitForFunction(() => !fakeWallet.allowed);
     assert.deepEqual(await state(), off);
     await setup({ accounts: [TO] });
-    await page.click('#ts-mm-connect');
+    await page.click('#ts-wallet-connect');
     await page.waitForSelector('#ts-signer .tx-kv');
     assert.equal(await text('#ts-signer .tx-kv-data'), TO);
 
@@ -177,24 +177,80 @@ test('MetaMask: access granted earlier shows as connected without a prompt', asy
     await setup({ allowed: true });
     await page.click('[data-kind="metamask"]');
     await page.waitForSelector('#ts-signer .tx-kv');
-    assert.equal(await text('#ts-mm-state'), 'Connected');
+    assert.equal(await text('#ts-wallet-state'), 'Connected');
     assert.equal(await page.evaluate(() => fakeWallet.calls.includes('eth_requestAccounts')), false);
 
     // Without support for giving access back, the page still lets go of it.
     await setup({ fail: { wallet_revokePermissions: -32601 } });
-    await page.click('#ts-mm-disconnect');
+    await page.click('#ts-wallet-disconnect');
     await page.click('[data-kind="pk"]');
     await page.click('[data-kind="metamask"]');
     await page.waitForTimeout(100);
-    assert.equal(await text('#ts-mm-state'), 'Not connected');
+    assert.equal(await text('#ts-wallet-state'), 'Not connected');
 });
 
 test('MetaMask: missing wallet', async () => {
     await page.addInitScript(() => { window.fakeWallet.absent = true; });
     await open({});
     await page.click('[data-kind="metamask"]');
-    await page.click('#ts-mm-connect');
-    assert.match(await text('#ts-mm-error'), /not found/);
+    await page.click('#ts-wallet-connect');
+    assert.match(await text('#ts-wallet-error'), /not found/);
+});
+
+// What Kaia Wallet 3.5.2 does: it keeps the gas price only, and refuses without an error code.
+const KAIA = 'io.kaia.wallet';
+
+test('Kaia Wallet: a legacy transaction is sent as reviewed', async () => {
+    await page.addInitScript(rdns => Object.assign(window.fakeWallet, { rdns, absent: false }), KAIA);
+    const { maxFeePerGas, maxPriorityFeePerGas, ...rest } = TX;
+    await env.goto('tx-sign.html#' + new URLSearchParams({ ...rest, type: 0, gasPrice: 50000000000 }));
+    await setup({ change: { gasPrice: '0xba43b7400' } });
+    await connect('kaia');
+    assert.equal(await text('#ts-sign'), 'Send with Kaia Wallet');
+    assert.equal(await page.isVisible('#ts-wallet-fees'), false);
+    await page.click('#ts-sign');
+    await page.waitForSelector('#ts-sent .tx-callout.ok');
+    assert.equal(await text('#ts-sent-title'), 'Sent with Kaia Wallet');
+    assert.deepEqual(await page.evaluate(() => fakeWallet.sent), {
+        from: ACCOUNT, to: TO, value: '0x5', data: '0x', chainId: '0x2019', nonce: '0x3', gas: '0x15f90', gasPrice: '0xba43b7400',
+    });
+});
+
+test('Kaia Wallet: says beforehand that EIP-1559 fees are not kept, and lists it afterwards', async () => {
+    await page.addInitScript(rdns => Object.assign(window.fakeWallet, { rdns, absent: false }), KAIA);
+    await open({});
+    await setup({ change: { type: '0x0', gasPrice: '0x5d21dba00' } });
+    await connect('kaia');
+    assert.ok(await page.isVisible('#ts-wallet-fees'));
+    await page.click('#ts-sign');
+    await page.waitForSelector('#ts-sent .tx-callout.warn');
+    const rows = await sentRows();
+    assert.equal(rows['Transaction type'], '2 → 0');
+    assert.equal(rows['Gas price'], '— → 25 gwei');
+});
+
+test('Kaia Wallet: found without an announcement, apart from MetaMask, and refusals are recognised', async () => {
+    await page.addInitScript(() => { window.fakeWallet.absent = true; window.klaytn = Object.assign(window.fakeWallet, { isKaikas: true }); });
+    await open({});
+    await setup({});
+    await connect('kaia');
+    await page.click('[data-kind="metamask"]');
+    assert.equal(await text('#ts-wallet-state'), 'Not connected');
+    assert.ok(await page.isDisabled('#ts-sign'));
+    assert.equal(await page.isVisible('#ts-wallet-fees'), false);
+    await page.click('#ts-wallet-connect');
+    assert.match(await text('#ts-wallet-error'), /not found/);
+    await page.click('[data-kind="kaia"]');
+    assert.equal(await text('#ts-wallet-state'), 'Connected');
+    assert.equal(await text('#ts-wallet-error'), '');
+    await page.evaluate(() => {
+        const { request } = fakeWallet;
+        fakeWallet.request = r => r.method === 'eth_sendTransaction'
+            ? Promise.reject(new Error('Kaikas Tx Signature: User denied transaction signature.')) : request(r);
+    });
+    await page.click('#ts-sign');
+    await page.waitForSelector('#ts-sign-error', { state: 'visible' });
+    assert.equal(await text('#ts-sign-error'), 'Rejected in the wallet.');
 });
 
 test('curl: the copied command delivers the raw transaction through a real shell', async () => {
