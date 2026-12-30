@@ -270,6 +270,63 @@ function initTextareaResize() {
 }
 
 // ------------------------------------------------------------
+// Visit history — feeds the "Visit history" group at the top of the nav.
+// Each tool keeps [score, lastVisit]. The score is a visit count that halves
+// every HISTORY_HALF_LIFE, so "most visited" follows current habits instead of
+// all-time totals. Stored in localStorage only.
+// ------------------------------------------------------------
+const HISTORY_KEY = 'localutil-history';
+const HISTORY_HALF_LIFE = 30 * 24 * 60 * 60 * 1000;
+const HISTORY_REVISIT_GAP = 30 * 60 * 1000;
+const HISTORY_FREQUENT = 3;
+const HISTORY_RECENT = 3;
+
+function loadHistory() {
+    try {
+        const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || '{}');
+        return h && typeof h === 'object' && !Array.isArray(h) ? h : {};
+    } catch (e) {
+        return {};
+    }
+}
+
+function historyScore(entry, now) {
+    return entry[0] * Math.pow(2, -(now - entry[1]) / HISTORY_HALF_LIFE);
+}
+
+function recordVisit(file, now) {
+    const history = loadHistory();
+    // Drop tools that no longer exist, and anything malformed.
+    Object.keys(history).forEach(f => {
+        const e = history[f];
+        const ok = Array.isArray(e) && isFinite(e[0]) && isFinite(e[1]) && TOOLS.some(t => t.file === f);
+        if (!ok) delete history[f];
+    });
+    if (TOOLS.some(t => t.file === file)) {
+        const prev = history[file];
+        const latest = Object.keys(history).every(f => history[f][1] <= (prev ? prev[1] : -Infinity));
+        // A reload, or coming straight back to the tool last used, is the same visit.
+        if (prev && latest && now - prev[1] < HISTORY_REVISIT_GAP) prev[1] = Math.max(prev[1], now);
+        else history[file] = [(prev ? historyScore(prev, now) : 0) + 1, now];
+    }
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); } catch (e) { /* storage full or blocked */ }
+    return history;
+}
+
+// Most visited first, then the latest visits that are not already listed.
+// The open tool stays in the most-visited rows so they do not reshuffle on every
+// click, but is left out of the recent ones — it is already on screen.
+function historyTools(history, current, now) {
+    const files = Object.keys(history);
+    const byRecent = files.slice().sort((a, b) => history[b][1] - history[a][1]);
+    const frequent = files.slice()
+        .sort((a, b) => historyScore(history[b], now) - historyScore(history[a], now) || history[b][1] - history[a][1])
+        .slice(0, HISTORY_FREQUENT);
+    const recent = byRecent.filter(f => f !== current && !frequent.includes(f)).slice(0, HISTORY_RECENT);
+    return frequent.concat(recent).map(f => TOOLS.find(t => t.file === f));
+}
+
+// ------------------------------------------------------------
 // Sidebar
 // ------------------------------------------------------------
 function renderSidebar() {
@@ -277,18 +334,27 @@ function renderSidebar() {
     if (!sidebar) return;
     const active = currentFile();
 
+    const navItem = (t, isActive) =>
+        '<a class="nav-item' + (isActive ? ' active' : '') + '" href="' + t.file + '" title="' + t.name +
+        '" data-name="' + t.name.toLowerCase() +
+        '">' + svg(t.icon, 18) + '<span>' + t.name + '</span></a>';
+
     let nav = '';
+    const now = Date.now();
+    const visited = historyTools(recordVisit(active, now), active, now);
+    if (visited.length) {
+        // Shortcuts only: the open tool is highlighted once, in its own category below.
+        nav += '<div class="nav-group nav-history" data-group="Visit history">';
+        nav += '<div class="nav-group-title">Visit history</div>';
+        visited.forEach(t => { nav += navItem(t, false); });
+        nav += '</div>';
+    }
     CATEGORIES.forEach(cat => {
         const items = TOOLS.filter(t => t.cat === cat);
         if (!items.length) return;
         nav += '<div class="nav-group" data-group="' + cat + '">';
         nav += '<div class="nav-group-title">' + cat + '</div>';
-        items.forEach(t => {
-            const isActive = t.file === active ? ' active' : '';
-            nav += '<a class="nav-item' + isActive + '" href="' + t.file + '" title="' + t.name +
-                '" data-name="' + t.name.toLowerCase() +
-                '">' + svg(t.icon, 18) + '<span>' + t.name + '</span></a>';
-        });
+        items.forEach(t => { nav += navItem(t, t.file === active); });
         nav += '</div>';
     });
 
@@ -621,7 +687,13 @@ function initSearch() {
         needKoDict(val);
         // Every word must match, either as typed or as the keys it was typed with.
         const words = val.split(/\s+/).filter(Boolean).map(w => [w, hangulToKeys(w)]);
-        document.querySelectorAll('.nav-group').forEach(group => {
+        // The history group repeats tools listed below, so a search shows each match once.
+        const history = document.querySelector('.nav-history');
+        if (history) {
+            history.style.display = words.length ? 'none' : '';
+            history.querySelectorAll('.nav-item').forEach(item => { item.style.display = words.length ? 'none' : ''; });
+        }
+        document.querySelectorAll('.nav-group:not(.nav-history)').forEach(group => {
             let groupVisible = false;
             group.querySelectorAll('.nav-item').forEach(item => {
                 const text = haystack(item);
