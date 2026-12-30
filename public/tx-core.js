@@ -190,15 +190,36 @@ window.TxCore = (() => {
 
     // A typed signature such as "transfer(address to, uint256)", checked
     // against the calldata it is meant to describe
-    function matchSignature(text, data) {
-        let fragment;
-        try { fragment = ethers.FunctionFragment.from('function ' + text.trim().replace(/^function\s+/, '').replace(/;$/, '')); }
+    function parseSignature(text) {
+        try { return ethers.FunctionFragment.from('function ' + text.trim().replace(/^function\s+/, '').replace(/;$/, '')); }
         catch (e) { throw new Error('Enter a function signature such as transfer(address to, uint256 amount).'); }
+    }
+    function matchSignature(text, data) {
+        const fragment = parseSignature(text);
         if (fragment.selector !== data.slice(0, 10).toLowerCase()) throw new Error('This signature does not match the function selector in the data.');
         if (!decodeArgs(fragment, data)) throw new Error('The data does not decode with the arguments of this signature.');
         return fragment;
     }
     const formatSignature = f => f.name + '(' + f.inputs.map(p => p.format('full')).join(', ') + ')';
+
+    // The bundled functions a transaction can call, as [{ fragment, source }].
+    // The same function under other argument names is listed once per naming.
+    let callable = null;
+    function bundledFunctions() {
+        if (!callable) {
+            const seen = new Set();
+            callable = [];
+            (window.WELLKNOWN_ABIS || []).forEach(({ abi, name }) => {
+                new ethers.Interface(abi).forEachFunction(fragment => {
+                    const text = formatSignature(fragment);
+                    if (fragment.constant || seen.has(text)) return;
+                    seen.add(text);
+                    callable.push({ fragment, source: name });
+                });
+            });
+        }
+        return callable;
+    }
 
     // signature: optional, and ignored when it does not match. A bundled
     // definition decides the function; the signature may name its arguments.
@@ -467,7 +488,7 @@ window.TxCore = (() => {
     }
 
     return {
-        chainName, chainSymbol, CHAINS, BTC_NETS, decode, decodeCalldata, matchSignature, formatSignature,
+        chainName, chainSymbol, CHAINS, BTC_NETS, decode, decodeCalldata, parseSignature, matchSignature, formatSignature, bundledFunctions,
         describeOutput, inputAddress, scriptAsm,
         parseInteger, parseAmount, formatAmount,
         el, row, callout, copyButton, calldataRows,

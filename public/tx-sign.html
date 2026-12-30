@@ -47,6 +47,21 @@
             background: color-mix(in srgb, var(--warning) 15%, transparent);
             font-weight: 600;
         }
+        .ts-combo { position: relative; }
+        .ts-combo input { width: 100%; }
+        .ts-options {
+            position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0;
+            max-height: 264px; overflow-y: auto; padding: 4px;
+            background: var(--bg-content); border: 1px solid var(--border-color); border-radius: var(--r-sm); box-shadow: var(--shadow-sm);
+        }
+        .ts-option { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 7px 10px; border-radius: var(--r-xs); cursor: pointer; }
+        .ts-option.active { background: var(--bg-hover); }
+        .ts-option-sig { font-family: var(--font-mono); overflow-wrap: anywhere; }
+        .ts-option-source { margin-left: auto; color: var(--text-faint); }
+        .ts-args { display: flex; flex-direction: column; gap: 12px; padding-left: 14px; border-left: 2px solid var(--border-color); }
+        .ts-arg { display: flex; flex-direction: column; gap: 6px; }
+        .ts-arg > label { font-family: var(--font-mono); color: var(--text-muted); }
+        #ts-data[readonly] { background: var(--bg-subtle); color: var(--text-muted); }
         .ts-link { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
         .ts-state { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text-muted); }
         .ts-state::before { content: ''; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--text-faint); }
@@ -127,16 +142,24 @@
                                     <div class="input-group"><input type="text" class="mono" id="ts-value" placeholder="0" autocomplete="off" spellcheck="false"><select id="ts-value-unit" aria-label="Unit" data-i18n-skip><option value="18" selected>ETH</option><option value="9">gwei</option><option value="0">wei</option></select></div>
                                     <div class="ts-error" id="ts-value-error"></div>
                                 </div>
+                                <div class="field-group" data-field="ts-sig">
+                                    <label for="ts-sig">Function</label>
+                                    <div class="ts-combo">
+                                        <input type="text" class="mono" id="ts-sig" role="combobox" aria-expanded="false" aria-controls="ts-sig-list" aria-autocomplete="list" placeholder="Custom — type to search, e.g. transfer(" autocomplete="off" spellcheck="false">
+                                        <div class="ts-options" id="ts-sig-list" role="listbox" aria-label="Known functions" hidden></div>
+                                    </div>
+                                    <div class="field-hint">Leave it empty to enter the data yourself. Pick a known function, or type any signature such as transfer(address to, uint256 amount), and the data is built from its arguments.</div>
+                                    <div class="ts-error" id="ts-sig-error"></div>
+                                </div>
+                                <div class="field-group" data-field="ts-args" hidden>
+                                    <label for="ts-args">Arguments</label>
+                                    <div class="ts-args" id="ts-args"></div>
+                                </div>
                                 <div class="field-group" data-field="ts-data">
                                     <label for="ts-data">Data</label>
                                     <textarea id="ts-data" class="mono" rows="4" placeholder="0x…" spellcheck="false"></textarea>
+                                    <div class="field-hint" id="ts-data-hint" hidden>Built from the function and its arguments. Clear the function to edit it by hand.</div>
                                     <div class="ts-error" id="ts-data-error"></div>
-                                </div>
-                                <div class="field-group" data-field="ts-sig">
-                                    <label for="ts-sig">Function signature (optional)</label>
-                                    <input type="text" class="mono" id="ts-sig" placeholder="transfer(address to, uint256 amount)" autocomplete="off" spellcheck="false">
-                                    <div class="field-hint">Shows the call by name in the review, also for whoever opens the link. Argument names can be left out.</div>
-                                    <div class="ts-error" id="ts-sig-error"></div>
                                 </div>
                                     <div class="form-grid">
                                 <div class="field-group" data-field="ts-nonce">
@@ -353,6 +376,199 @@
                 try { return ethers.getAddress(s); }
                 catch (e) { throw new Error('The address checksum does not match — check for a typo.'); }
             };
+            const hexOf = text => {
+                const s = text.replace(/\s+/g, '').replace(/^0x/i, '').toLowerCase();
+                if (!/^[0-9a-f]*$/.test(s)) throw new Error('Data must be hex.');
+                if (s.length % 2) throw new Error('The hex has an odd number of characters.');
+                return '0x' + s;
+            };
+
+            // --- Function and arguments --------------------------------------
+            // With a function chosen, the data is not typed: it is encoded from
+            // one input per argument. Without one ("Custom"), the data is typed.
+            let argsKey = '';      // the signature the argument inputs were built for
+            let lastArgs = [];     // [{ type, value }] of the previous inputs, reused where the type is the same
+            let customData = '';   // the data last typed by hand
+            const argTouched = new Set();
+
+            function currentFragment() {
+                const text = $('sig').value.trim();
+                if (!text || $('deploy').checked) return null;
+                try { return X.parseSignature(text); } catch (e) { return null; }
+            }
+            const isList = p => p.baseType === 'array' || p.baseType === 'tuple';
+            const fits = (p, v) => {
+                try { ethers.AbiCoder.defaultAbiCoder().encode([p], [v]); return true; } catch (e) { return false; }
+            };
+            function argValue(p, text) {
+                if (p.type === 'string') return text;
+                const s = text.trim();
+                if (!s) throw new Error('Required.');
+                if (p.type === 'address') return address(s);
+                if (p.type === 'bool') {
+                    if (/^(true|1)$/i.test(s)) return true;
+                    if (/^(false|0)$/i.test(s)) return false;
+                    throw new Error('Enter true or false.');
+                }
+                if (isList(p)) {
+                    let v;
+                    try { v = JSON.parse(s); } catch (e) { throw new Error('Enter a JSON array.'); }
+                    if (!fits(p, v)) throw new Error('The value does not fit this type. Numbers above 2^53 go in quotes.');
+                    return v;
+                }
+                if (!fits(p, s)) {
+                    throw new Error(/^u?int/.test(p.type) ? 'Enter a whole number that fits this type.' : 'Enter 0x-prefixed hex of the right length.');
+                }
+                return s;
+            }
+            function argPlaceholder(p) {
+                if (isList(p)) return 'JSON array, e.g. ["0x…", "1000"]';
+                if (p.type === 'address') return '0x…';
+                if (p.type === 'bool') return 'true / false';
+                if (p.type === 'string') return 'any text, may be empty';
+                if (p.type.startsWith('bytes')) return '0x-prefixed hex';
+                return 'e.g. 1000000000000000000';
+            }
+            const argInputs = () => [...$('args').querySelectorAll('input')];
+            // null while any argument is missing or invalid
+            function encodeCall() {
+                const fragment = currentFragment();
+                if (!fragment) return null;
+                try {
+                    const inputs = argInputs();
+                    const values = fragment.inputs.map((p, i) => argValue(p, inputs[i].value));
+                    return new ethers.Interface([fragment]).encodeFunctionData(fragment, values);
+                } catch (e) { return null; }
+            }
+            // Argument values as they are typed, read back from data that fits the function
+            function argTexts(fragment, data) {
+                const plain = v => Array.isArray(v) ? Array.from(v, plain) : typeof v === 'bigint' ? String(v) : v;
+                try {
+                    const hex = hexOf(data), iface = new ethers.Interface([fragment]);
+                    const args = iface.decodeFunctionData(fragment, hex);
+                    if (iface.encodeFunctionData(fragment, args) !== hex) return null; // bytes the arguments do not account for
+                    return fragment.inputs.map((p, i) => isList(p) ? JSON.stringify(plain(args[i])) : String(args[i]));
+                } catch (e) { return null; }
+            }
+
+            // Rebuilds the argument inputs when the function changes. They start from
+            // the data already entered when it is a call of this function.
+            function syncArgs() {
+                const fragment = currentFragment();
+                const key = fragment ? X.formatSignature(fragment) : '';
+                if (key === argsKey) return;
+                if (argsKey) lastArgs = argInputs().map(input => ({ type: input.dataset.type, value: input.value }));
+                else customData = $('data').value;
+                argsKey = key;
+                argTouched.clear();
+                $('args').replaceChildren();
+                if (!fragment) {
+                    // The data built so far stays, now editable; with none, the typed data returns.
+                    if (!$('data').value) $('data').value = customData;
+                    return;
+                }
+                const known = argTexts(fragment, $('data').value) || argTexts(fragment, customData);
+                fragment.inputs.forEach((p, i) => {
+                    const box = X.el('div', 'ts-arg');
+                    const label = X.el('label', '', (p.name || i) + ' (' + p.type + ')');
+                    label.htmlFor = 'ts-arg-' + i;
+                    label.setAttribute('data-i18n-skip', '');
+                    const input = X.el('input', 'mono');
+                    input.type = 'text';
+                    input.id = 'ts-arg-' + i;
+                    input.dataset.type = p.type;
+                    input.placeholder = argPlaceholder(p);
+                    input.autocomplete = 'off';
+                    input.spellcheck = false;
+                    input.value = known ? known[i] : lastArgs[i] && lastArgs[i].type === p.type ? lastArgs[i].value : '';
+                    input.addEventListener('input', changed);
+                    input.addEventListener('blur', () => {
+                        if (input.value.trim() && !reviewing) { argTouched.add(i); render(); }
+                    });
+                    box.append(label, input, X.el('div', 'ts-error'));
+                    $('args').appendChild(box);
+                });
+            }
+
+            function renderArgs() {
+                const fragment = currentFragment();
+                $('data').readOnly = !!fragment;
+                $('data-hint').hidden = !fragment;
+                document.querySelector('[data-field="ts-args"]').hidden = !fragment || !fragment.inputs.length;
+                if (!fragment) return;
+                $('data').value = encodeCall() || '';
+                argInputs().forEach((input, i) => {
+                    let msg = '';
+                    try { argValue(fragment.inputs[i], input.value); } catch (e) { msg = argTouched.has(i) ? e.message : ''; }
+                    input.classList.toggle('error', !!msg);
+                    input.nextElementSibling.textContent = msg;
+                });
+            }
+
+            // --- Function search ---------------------------------------------
+            // The bundled functions, filtered by what is typed. Picking one only
+            // fills in its signature; any other signature can be typed in full.
+            const compact = text => text.toLowerCase().replace(/\s+/g, '');
+            const KNOWN = X.bundledFunctions().map(({ fragment, source }) => ({
+                text: X.formatSignature(fragment), source,
+                keys: [X.formatSignature(fragment), fragment.format('sighash'), source].map(compact),
+            }));
+            let options = [], activeOption = -1;
+
+            function closeOptions() {
+                $('sig-list').hidden = true;
+                $('sig').setAttribute('aria-expanded', 'false');
+                $('sig').removeAttribute('aria-activedescendant');
+            }
+            function setActiveOption(i) {
+                activeOption = i;
+                [...$('sig-list').children].forEach((node, n) => {
+                    node.classList.toggle('active', n === i);
+                    node.setAttribute('aria-selected', String(n === i));
+                });
+                const node = $('sig-list').children[i];
+                if (node) {
+                    $('sig').setAttribute('aria-activedescendant', node.id);
+                    node.scrollIntoView({ block: 'nearest' });
+                } else $('sig').removeAttribute('aria-activedescendant');
+            }
+            function openOptions() {
+                const query = compact($('sig').value);
+                // Every typed word has to be part of the signature or of the name of its ABI.
+                const words = $('sig').value.toLowerCase().split(/\s+/).filter(Boolean);
+                const hits = KNOWN.filter(k => words.every(word => k.keys.some(key => key.includes(word))));
+                // Functions that start with what was typed come first.
+                const starts = k => k.keys[0].startsWith(query) || k.keys[1].startsWith(query);
+                options = query
+                    ? [...hits.filter(starts), ...hits.filter(k => !starts(k))]
+                    : [{ text: '', label: 'Custom — enter the data yourself' }, ...hits];
+                $('sig-list').replaceChildren(...options.map((o, i) => {
+                    const node = X.el('div', 'ts-option');
+                    node.id = 'ts-sig-option-' + i;
+                    node.setAttribute('role', 'option');
+                    if (o.label) node.append(X.el('span', '', o.label));
+                    else {
+                        const sig = X.el('span', 'ts-option-sig', o.text), source = X.el('span', 'ts-option-source', o.source);
+                        sig.setAttribute('data-i18n-skip', '');
+                        source.setAttribute('data-i18n-skip', '');
+                        node.append(sig, source);
+                    }
+                    node.addEventListener('mousedown', () => pickOption(i));
+                    return node;
+                }));
+                const exact = options.length === 1 && compact(options[0].text) === query;
+                $('sig-list').hidden = !options.length || exact;
+                $('sig').setAttribute('aria-expanded', String(!$('sig-list').hidden));
+                setActiveOption(query && !$('sig-list').hidden ? 0 : -1);
+            }
+            function pickOption(i) {
+                $('sig').value = options[i].text;
+                closeOptions();
+                changed();
+                const first = argInputs()[0];
+                if (first) first.focus();
+            }
+
             const PARSERS = {
                 chainId() {
                     const id = X.parseInteger(need('chainId'));
@@ -363,19 +579,21 @@
                 to: () => $('deploy').checked ? null : address(need('to')),
                 value: () => amount('value'),
                 data() {
-                    const s = $('data').value.replace(/\s+/g, '').replace(/^0x/i, '').toLowerCase();
-                    if (!/^[0-9a-f]*$/.test(s)) throw new Error('Data must be hex.');
-                    if (s.length % 2) throw new Error('The hex has an odd number of characters.');
+                    const s = hexOf($('data').value);
                     if (!s && $('deploy').checked) throw new Error('A deployment needs the contract bytecode.');
-                    return '0x' + s;
+                    return s;
                 },
-                // Describes the data for people; it is not part of the transaction.
+                // Names the call for people; the transaction itself carries only the data.
                 sig() {
                     const text = $('sig').value.trim();
                     if (!text || $('deploy').checked) return null;
-                    let data;
-                    try { data = PARSERS.data(); } catch (e) { return null; /* reported on its own field */ }
-                    return X.formatSignature(X.matchSignature(text, data));
+                    return X.formatSignature(X.parseSignature(text));
+                },
+                // The data of a call that is entered as a function and its arguments
+                args() {
+                    const data = encodeCall();
+                    if (!data) throw new Error('Fill in every argument.');
+                    return data;
                 },
                 nonce() {
                     const n = X.parseInteger(need('nonce'));
@@ -399,14 +617,15 @@
                 from: () => $('from').value.trim() ? address($('from').value.trim()) : null,
             };
             const isLegacy = () => $('type').value === '0';
-            const activeFields = () => ['chainId', 'type', 'to', 'value', 'data', 'sig', 'nonce', 'gasLimit',
+            // 'args' stands in for 'data' while a function is chosen; both give tx.data.
+            const activeFields = () => ['chainId', 'type', 'to', 'value', 'sig', currentFragment() ? 'args' : 'data', 'nonce', 'gasLimit',
                 ...(isLegacy() ? ['gasPrice'] : ['maxFeePerGas', 'maxPriorityFeePerGas']), 'from'];
 
             // { tx, errors } — tx is null while any field is invalid
             function readForm() {
                 const tx = {}, errors = {};
                 activeFields().forEach(name => {
-                    try { tx[name] = PARSERS[name](); }
+                    try { tx[name === 'args' ? 'data' : name] = PARSERS[name](); }
                     catch (e) { errors[name] = e.message; }
                 });
                 return { tx: Object.keys(errors).length ? null : tx, errors };
@@ -451,6 +670,8 @@
             }
 
             function render() {
+                syncArgs();
+                renderArgs();
                 const { tx, errors } = readForm();
                 [...TEXT_FIELDS, 'type'].forEach(name => {
                     const msg = touched.has(name) && errors[name] || '';
@@ -1028,9 +1249,9 @@
                 const p = new URLSearchParams();
                 activeFields().forEach(name => {
                     if (name === 'to' && $('deploy').checked) { p.set('deploy', '1'); return; }
-                    if (name !== 'type' && !$(name).value.trim()) return;
+                    if (name !== 'type' && name !== 'args' && !$(name).value.trim()) return;
                     const v = PARSERS[name]();
-                    if (v !== null) p.set(name, String(v));
+                    if (v !== null) p.set(name === 'args' ? 'data' : name, String(v));
                 });
                 return location.origin + location.pathname + '#z=' + await zip(p.toString());
             }
@@ -1073,6 +1294,8 @@
                 $('deploy').checked = false;
                 $('link-warn').hidden = true;
                 touched.clear();
+                lastArgs = [];
+                closeOptions();
                 setReviewing(false);
             }
 
@@ -1111,7 +1334,18 @@
                 if (p.get('type') === '0') $('type').value = '0';
                 $('deploy').checked = p.get('deploy') === '1';
                 // A signature that does not fit is dropped: the transaction stands without it.
-                try { PARSERS.sig(); } catch (e) { $('sig').value = ''; }
+                const linked = $('data').value;
+                syncArgs();
+                let described = false;
+                try {
+                    described = !$('sig').value.trim() || $('deploy').checked
+                        || (!!currentFragment() && encodeCall() === hexOf(linked));
+                } catch (e) { /* the data is reported on its own field */ }
+                if (!described) {
+                    $('sig').value = '';
+                    syncArgs();
+                    $('data').value = linked;
+                }
                 $('link-warn').textContent = 'The link has parameters this page does not use or that contradict each other. Check every field.';
                 $('link-warn').hidden = !problems;
                 LINK_KEYS.forEach(name => touched.add(name));
@@ -1144,6 +1378,26 @@
                 });
             });
             ['type', 'deploy'].forEach(name => $(name).addEventListener('change', changed));
+            $('sig').addEventListener('input', openOptions);
+            $('sig').addEventListener('focus', openOptions);
+            $('sig').addEventListener('blur', closeOptions);
+            // Clicking or scrolling the list must not take the focus from the input.
+            $('sig-list').addEventListener('mousedown', e => e.preventDefault());
+            $('sig').addEventListener('keydown', e => {
+                const open = !$('sig-list').hidden;
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    if (!open) { openOptions(); return; }
+                    const step = e.key === 'ArrowDown' ? 1 : -1;
+                    setActiveOption((activeOption + step + options.length) % options.length);
+                } else if (e.key === 'Enter' && open && activeOption >= 0) {
+                    e.preventDefault();
+                    pickOption(activeOption);
+                } else if (e.key === 'Escape' && open) {
+                    e.preventDefault();
+                    closeOptions();
+                }
+            });
             $('confirm').addEventListener('click', confirm);
             $('edit').addEventListener('click', edit);
             $('clear').addEventListener('click', () => { resetForm(); changed(); });

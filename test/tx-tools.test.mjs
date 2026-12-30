@@ -213,10 +213,16 @@ test('sign: a function signature names the call, travels in the link, and is che
         await page.press('#ts-sig', 'Tab');
         return page.textContent('#ts-sig-error');
     };
-    assert.match(await error('settle(uint256 id, uint256 to)'), /does not match/);
+    // Another function: the typed data is not a call of it, so its arguments start empty.
+    assert.equal(await error('settle(uint256 id, uint256 to)'), '');
+    assert.deepEqual(await page.$$eval('#ts-args input', els => els.map(e => e.value)), ['', '']);
     assert.ok(await page.isDisabled('#ts-confirm'));
+    assert.match(await page.textContent('#ts-left-names'), /Arguments/);
     assert.match(await error('settle(('), /Enter a function signature/);
+    // The right one takes its arguments from the data typed before.
     assert.equal(await error('function settle(uint id, address) external returns (bool);'), '');
+    assert.deepEqual(await page.$$eval('#ts-args input', els => els.map(e => e.value)), ['42', TO]);
+    assert.equal(await page.inputValue('#ts-data'), data);
 
     await confirm();
     let review = await rows('#ts-review');
@@ -254,6 +260,121 @@ test('sign: a function signature names the call, travels in the link, and is che
     await page.goto('about:blank');
     await env.goto('tx-sign.html#' + new URLSearchParams({ ...base, data: data + '00', sig: 'settle(uint256 id,address to)' }));
     assert.match((await rows('#ts-review')).Function, new RegExp('^' + data.slice(0, 10)));
+});
+
+test('sign: the data is custom by default, and a known function is found by typing', async () => {
+    await env.goto('tx-sign.html');
+    assert.match(await page.getAttribute('#ts-sig', 'placeholder'), /^Custom/);
+    assert.equal(await page.isEditable('#ts-data'), true);
+    assert.equal(await visible('[data-field="ts-args"]'), false);
+    const options = () => page.$$eval('#ts-sig-list .ts-option-sig', els => els.map(e => e.textContent));
+
+    await page.focus('#ts-sig');
+    assert.match(await page.textContent('#ts-sig-list .ts-option'), /^Custom/);
+    assert.ok((await options()).length > 20, 'every bundled function is listed while nothing is typed');
+
+    await page.keyboard.type('transfer(');
+    const found = await options();
+    assert.ok(found.includes('transfer(address to, uint256 value)'));
+    const starting = found.filter(o => o.startsWith('transfer('));
+    assert.deepEqual(found.slice(0, starting.length), starting, 'functions starting with the typed text come first');
+    assert.ok(found.every(o => /transfer\(/i.test(o)));
+    await page.click('#ts-sig-list .ts-option:has-text("transfer(address to, uint256 value)")');
+    assert.equal(await page.inputValue('#ts-sig'), 'transfer(address to, uint256 value)');
+    assert.equal(await visible('#ts-sig-list'), false);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'ts-arg-0', 'the first argument is ready to type');
+    assert.deepEqual(await page.$$eval('#ts-args label', els => els.map(e => e.textContent)), ['to (address)', 'value (uint256)']);
+
+    // No data until every argument is in, then the encoded call.
+    assert.equal(await page.isEditable('#ts-data'), false);
+    await page.fill('#ts-arg-0', TO);
+    assert.equal(await page.inputValue('#ts-data'), '');
+    await page.fill('#ts-arg-1', '5');
+    const data = await page.evaluate(to => new ethers.Interface(['function transfer(address,uint256)'])
+        .encodeFunctionData('transfer', [to, 5n]), TO);
+    assert.equal(await page.inputValue('#ts-data'), data);
+
+    await fill({ chainId: '1', to: TO, nonce: '0', gasLimit: '60000', maxFeePerGas: '2', maxPriorityFeePerGas: '1' });
+    await confirm();
+    const review = await rows('#ts-review');
+    assert.equal(review.Function, 'transfer(address,uint256)');
+    assert.equal(review['to (address)'], TO);
+    assert.equal(review['value (uint256)'], '5');
+    assert.equal(review.Data, data);
+
+    // The link brings the function and its arguments back.
+    const link = page.url();
+    await page.goto('about:blank');
+    await page.goto(link, { waitUntil: 'networkidle' });
+    assert.deepEqual(await rows('#ts-review'), review);
+    await page.click('#ts-edit');
+    assert.deepEqual(await page.$$eval('#ts-args input', els => els.map(e => e.value)), [TO, '5']);
+
+    // Clearing the function leaves the data, now typed by hand.
+    await page.fill('#ts-sig', '');
+    assert.equal(await page.isEditable('#ts-data'), true);
+    assert.equal(await page.inputValue('#ts-data'), data);
+    assert.equal(await visible('[data-field="ts-args"]'), false);
+});
+
+test('sign: the function list works from the keyboard', async () => {
+    await env.goto('tx-sign.html');
+    await page.focus('#ts-sig');
+    await page.keyboard.type('weth dep');
+    assert.equal(await page.getAttribute('#ts-sig', 'aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    assert.equal(await visible('#ts-sig-list'), false);
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.textContent('#ts-sig-list .ts-option.active .ts-option-sig'), 'deposit()');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.inputValue('#ts-sig'), 'deposit()');
+    // No arguments to ask for, so the data is there at once.
+    assert.equal(await visible('[data-field="ts-args"]'), false);
+    assert.equal(await page.inputValue('#ts-data'), '0xd0e30db0');
+
+    // Typed without argument names, a known function is still found.
+    await page.fill('#ts-sig', 'approve(address,uint256)');
+    assert.ok((await page.$$eval('#ts-sig-list .ts-option-sig', els => els.map(e => e.textContent)))
+        .includes('approve(address spender, uint256 value)'));
+});
+
+test('sign: arguments of any typed signature are checked one by one', async () => {
+    await env.goto('tx-sign.html');
+    await page.fill('#ts-sig', 'settle(uint8 kind, bool final, bytes4 tag, uint256[] ids, (address who, uint256 amount) pay, string memo)');
+    const error = async (i, v) => {
+        await page.fill('#ts-arg-' + i, v);
+        await page.press('#ts-arg-' + i, 'Tab');
+        return page.textContent(`.ts-arg:nth-child(${i + 1}) .ts-error`);
+    };
+    assert.match(await error(0, '256'), /whole number/);
+    assert.match(await error(0, '-1'), /whole number/);
+    assert.equal(await error(0, '255'), '');
+    assert.match(await error(1, 'yes'), /true or false/);
+    assert.equal(await error(1, 'true'), '');
+    assert.match(await error(2, '0x1234'), /hex/);
+    assert.equal(await error(2, '0x12345678'), '');
+    assert.match(await error(3, '1, 2'), /JSON/);
+    assert.match(await error(3, '[1, 12345678901234567890]'), /quotes/);
+    assert.equal(await error(3, '[1, "12345678901234567890"]'), '');
+    assert.match(await error(4, `["${TO.slice(0, -1)}", 1]`), /does not fit/);
+    assert.equal(await page.inputValue('#ts-data'), '', 'no data while an argument is wrong');
+    assert.equal(await error(4, `["${TO}", "7"]`), '');
+
+    const expected = await page.evaluate(to => new ethers.Interface(
+        ['function settle(uint8,bool,bytes4,uint256[],(address,uint256),string)'])
+        .encodeFunctionData('settle', [255, true, '0x12345678', [1n, 12345678901234567890n], [to, 7n], '']), TO);
+    assert.equal(await page.inputValue('#ts-data'), expected);
+
+    // Renaming an argument keeps what was typed.
+    await page.fill('#ts-sig', 'settle(uint8 type, bool final, bytes4 tag, uint256[] ids, (address who, uint256 amount) pay, string memo)');
+    assert.equal(await page.inputValue('#ts-arg-3'), '["1","12345678901234567890"]');
+    assert.equal(await page.inputValue('#ts-data'), expected);
+
+    // A deployment has no function: the bytecode is typed.
+    await page.check('#ts-deploy');
+    assert.equal(await visible('[data-field="ts-sig"]'), false);
+    assert.equal(await visible('[data-field="ts-args"]'), false);
+    assert.equal(await page.isEditable('#ts-data'), true);
 });
 
 test('sign: a signature can rename the arguments of a bundled function', async () => {
